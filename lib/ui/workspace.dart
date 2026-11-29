@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import '../cloud/xiaomi_notes.dart';
 import '../notes/note.dart';
 import '../notes/note_store.dart';
+import '../notes/note_text.dart';
 import 'cloud_import_dialog.dart';
 import 'workspace_panes.dart';
 
@@ -31,14 +32,19 @@ class Workspace extends StatefulWidget {
 }
 
 quill.Document _readDocument(Note? note) {
-  if (note?.richText case final richText?) {
+  final text = note?.body ?? '';
+  final rich =
+      note?.richText ??
+      (note?.summary.source == NoteSource.xiaomi && hasMarkdownTasks(text)
+          ? readMarkdown(text).richText
+          : null);
+  if (rich != null) {
     try {
-      return quill.Document.fromJson(jsonDecode(richText) as List<dynamic>);
+      return quill.Document.fromJson(jsonDecode(rich) as List<dynamic>);
     } catch (_) {
       // Plain text remains available if an older editor cannot read the delta.
     }
   }
-  final text = note?.body ?? '';
   return text.isEmpty
       ? quill.Document()
       : quill.Document.fromJson([
@@ -318,7 +324,7 @@ class _WorkspaceState extends State<Workspace> {
     await _createNote(
       title: note.summary.title,
       body: note.body,
-      richText: note.richText,
+      richText: jsonEncode(_body.document.toDelta().toJson()),
     );
     if (mounted) _notice('已创建本机副本。');
   });
@@ -352,9 +358,17 @@ class _WorkspaceState extends State<Workspace> {
       final body = utf8
           .decode(await file.readAsBytes())
           .replaceAll('\u0000', '');
+      final isMarkdown = const {
+        '.md',
+        '.markdown',
+      }.contains(p.extension(file.name).toLowerCase());
+      final imported = isMarkdown
+          ? readMarkdown(body)
+          : (text: body, richText: null, hasMedia: false);
       await _createNote(
         title: p.basenameWithoutExtension(file.name),
-        body: body,
+        body: imported.text,
+        richText: imported.richText,
       );
     } on FormatException {
       if (mounted) _notice('此文件无法按 UTF-8 读取。');

@@ -31,6 +31,8 @@ flutter run -d windows
 
 在对应系统上运行 `flutter build windows --release`、`flutter build macos --release` 或 `flutter build linux --release`。Windows 构建目录是 `build/windows/x64/runner/Release`，macOS 是 `build/macos/Build/Products/Release`，Linux x64 是 `build/linux/x64/release/bundle`。
 
+GitHub Actions 中可手动运行 `Desktop builds`，在三个系统上执行分析、测试和 Release 构建，并上传各自的归档包。
+
 `lib/ui/` 是 Flutter 主界面，`lib/notes/` 是笔记模型和 SQLite 仓库，`lib/cloud/` 管理网页登录会话、分页和内容转换。SQLite 使用后台 isolate 和全文索引，启动只读取首屏笔记摘要。`MINOTE_DATA_DIR` 可以为开发验证指定独立数据目录。
 
 设计调研参考了独立登录会话、富媒体保护和 HyperOS 的视觉层次。 [MiNote Lite 源码](https://github.com/LweiH219/MiNote_Lite/tree/e43fdb7d087daf9e2bae020de837c766f35f399f/electron/main/micloud) · [小米 HyperOS](https://www.mi.com/global/hyperos)

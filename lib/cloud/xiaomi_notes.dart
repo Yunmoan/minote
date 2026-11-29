@@ -5,6 +5,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 
 import '../notes/note.dart';
+import '../notes/note_text.dart';
 
 typedef XiaomiRead = Future<String> Function(Uri path);
 
@@ -216,7 +217,7 @@ Note? _convert(({Map<String, Object?> summary, String response}) result) {
   final sourceText = isSpecial
       ? _text(extra['mind_content_plain_text'] ?? fields['snippet'])
       : _text(fields['content'] ?? fields['snippet']);
-  final converted = _convertText(sourceText);
+  final converted = _convertText(sourceText, markdown: type == 'mdNote');
   final body = converted.text;
   final firstLine = body.split('\n').first.trim();
   final title = [_text(extra['title']), _text(fields['subject']), firstLine]
@@ -253,9 +254,12 @@ final _markup = RegExp(
   caseSensitive: false,
 );
 
-({String text, String? richText, bool hasMedia}) _convertText(String input) {
+NoteText _convertText(String input, {required bool markdown}) {
   final normalized = input.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   if (!_markup.hasMatch(normalized)) {
+    if (markdown || hasMarkdownTasks(normalized)) {
+      return readMarkdown(normalized);
+    }
     return (text: normalized.trim(), richText: null, hasMedia: false);
   }
 

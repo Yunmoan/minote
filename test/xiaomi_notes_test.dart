@@ -90,7 +90,7 @@ void main() {
         }
         expect(path.path, '/note/v2/note/2/');
         return _envelope({
-          'entry': {'id': '2', 'content': ' # Markdown\n\n正文'},
+          'entry': {'id': '2', 'content': '# 清单\n\n- [x] 已完成\n- [ ] 还未完成'},
         });
       });
 
@@ -108,7 +108,9 @@ void main() {
       expect(first.body, '今天 & 明天\n- [x] 采购\n资料[图片]');
       expect(first.hasOmittedContent, isTrue);
       expect(first.richText, contains('"list":"checked"'));
-      expect(snapshot.notes.last.body, '# Markdown\n\n正文');
+      expect(snapshot.notes.last.body, contains('已完成'));
+      expect(snapshot.notes.last.richText, contains('"list":"checked"'));
+      expect(snapshot.notes.last.richText, contains('"list":"unchecked"'));
       expect(progress.last.read, 2);
     },
   );
