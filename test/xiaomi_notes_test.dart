@@ -107,6 +107,7 @@ void main() {
       expect(first.summary.isPinned, isTrue);
       expect(first.body, '今天 & 明天\n- [x] 采购\n资料[图片]');
       expect(first.hasOmittedContent, isTrue);
+      expect(first.richText, contains('"list":"checked"'));
       expect(snapshot.notes.last.body, '# Markdown\n\n正文');
       expect(progress.last.read, 2);
     },

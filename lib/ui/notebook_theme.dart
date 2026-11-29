@@ -4,45 +4,59 @@ ThemeData notebookTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final colors =
       ColorScheme.fromSeed(
-        seedColor: const Color(0xff315f50),
+        seedColor: const Color(0xffb94c15),
         brightness: brightness,
       ).copyWith(
-        primary: dark ? const Color(0xffa0d2bb) : const Color(0xff285d49),
-        onPrimary: dark ? const Color(0xff10271e) : Colors.white,
+        primary: dark ? const Color(0xffffae7c) : const Color(0xffa44516),
+        onPrimary: dark ? const Color(0xff3a1a08) : Colors.white,
+        primaryContainer: dark
+            ? const Color(0xff53301e)
+            : const Color(0xffffe2d1),
+        onPrimaryContainer: dark
+            ? const Color(0xffffd0b1)
+            : const Color(0xff55240b),
         secondaryContainer: dark
-            ? const Color(0xff2b4037)
-            : const Color(0xffe3eee7),
+            ? const Color(0xff392d2b)
+            : const Color(0xfff9eae1),
         onSecondaryContainer: dark
-            ? const Color(0xffd1eadc)
-            : const Color(0xff244c3d),
-        surface: dark ? const Color(0xff1c1f1e) : const Color(0xfffefefd),
+            ? const Color(0xffffd9c2)
+            : const Color(0xff703219),
+        surface: dark ? const Color(0xff232329) : const Color(0xfffffefd),
+        surfaceContainerLow: dark
+            ? const Color(0xff1f2025)
+            : const Color(0xfffaf9f8),
         surfaceContainer: dark
-            ? const Color(0xff232725)
-            : const Color(0xfff5f6f3),
+            ? const Color(0xff1a1b20)
+            : const Color(0xfff0eff2),
         surfaceContainerHigh: dark
-            ? const Color(0xff2b302d)
-            : const Color(0xffeeefec),
-        onSurface: dark ? const Color(0xffedf0ec) : const Color(0xff202722),
+            ? const Color(0xff2c2d34)
+            : const Color(0xffecebef),
+        onSurface: dark ? const Color(0xfff2f0f4) : const Color(0xff201f25),
         onSurfaceVariant: dark
-            ? const Color(0xffa7b2aa)
-            : const Color(0xff56635a),
-        outline: dark ? const Color(0xff77867d) : const Color(0xff6c796f),
+            ? const Color(0xffb5b2bf)
+            : const Color(0xff605d69),
+        outline: dark ? const Color(0xff888491) : const Color(0xff74717d),
         outlineVariant: dark
-            ? const Color(0xff383f3a)
-            : const Color(0xffdce0da),
+            ? const Color(0xff363640)
+            : const Color(0xffe4e1e7),
       );
   const shape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(5)),
+    borderRadius: BorderRadius.all(Radius.circular(8)),
   );
   final theme = ThemeData(
     colorScheme: colors,
     brightness: brightness,
     fontFamilyFallback: const [
+      'MiSans',
       'Microsoft YaHei UI',
       'PingFang SC',
       'Noto Sans CJK SC',
     ],
-    scaffoldBackgroundColor: colors.surface,
+    scaffoldBackgroundColor: colors.surfaceContainer,
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: colors.primary,
+      selectionColor: colors.primary.withValues(alpha: .26),
+    ),
     dividerTheme: DividerThemeData(
       color: colors.outlineVariant,
       thickness: 1,
@@ -71,10 +85,12 @@ ThemeData notebookTheme(Brightness brightness) {
       ),
     ),
     dialogTheme: DialogThemeData(
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(8)),
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: colors.outlineVariant),
+        borderRadius: const BorderRadius.all(Radius.circular(17)),
       ),
       backgroundColor: colors.surface,
+      surfaceTintColor: Colors.transparent,
     ),
     popupMenuTheme: PopupMenuThemeData(
       shape: shape,
@@ -92,7 +108,11 @@ ThemeData notebookTheme(Brightness brightness) {
         letterSpacing: 0,
       ),
       bodyMedium: theme.textTheme.bodyMedium?.copyWith(letterSpacing: 0),
-      labelLarge: theme.textTheme.labelLarge?.copyWith(letterSpacing: 0),
+      labelLarge: theme.textTheme.labelLarge?.copyWith(
+        letterSpacing: 0,
+        fontWeight: FontWeight.w600,
+      ),
+      titleMedium: theme.textTheme.titleMedium?.copyWith(letterSpacing: 0),
     ),
   );
 }

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_quill/flutter_quill.dart' as quill;
 
 import '../notes/note.dart';
+import 'rich_note_editor.dart';
 
 class NotebookToolbar extends StatelessWidget {
   const NotebookToolbar({
@@ -606,10 +608,10 @@ class NoteEditorPane extends StatelessWidget {
     required this.title,
     required this.body,
     required this.bodyFocus,
+    required this.bodyScroll,
     required this.changing,
     required this.dirty,
     required this.saveError,
-    required this.onEdit,
     required this.onPin,
     required this.onTrash,
     required this.onCopy,
@@ -620,10 +622,12 @@ class NoteEditorPane extends StatelessWidget {
 
   final Note? note;
   final List<NoteFolder> folders;
-  final TextEditingController title, body;
+  final TextEditingController title;
+  final quill.QuillController body;
   final FocusNode bodyFocus;
+  final ScrollController bodyScroll;
   final bool changing, dirty, saveError;
-  final VoidCallback onEdit, onPin, onTrash, onCopy, onExport, onSave;
+  final VoidCallback onPin, onTrash, onCopy, onExport, onSave;
   final VoidCallback? onBack;
 
   @override
@@ -654,7 +658,7 @@ class NoteEditorPane extends StatelessWidget {
     };
     return LayoutBuilder(
       builder: (context, constraints) {
-        final margin = constraints.maxWidth < 460 ? 20.0 : 38.0;
+        final margin = constraints.maxWidth < 460 ? 22.0 : 42.0;
         return Column(
           children: [
             SizedBox(
@@ -724,6 +728,27 @@ class NoteEditorPane extends StatelessWidget {
               ),
             ),
             const Divider(),
+            if (editable) ...[
+              SizedBox(
+                height: 43,
+                width: double.infinity,
+                child: ColoredBox(
+                  color: colors.surfaceContainerLow,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 15),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: RichNoteToolbar(
+                        controller: body,
+                        focusNode: bodyFocus,
+                        enabled: !changing,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const Divider(),
+            ],
             Expanded(
               child: Center(
                 child: ConstrainedBox(
@@ -736,11 +761,10 @@ class NoteEditorPane extends StatelessWidget {
                         TextField(
                           controller: title,
                           readOnly: !editable || changing,
-                          onChanged: (_) => onEdit(),
                           onSubmitted: (_) => bodyFocus.requestFocus(),
                           style: theme.textTheme.headlineMedium?.copyWith(
                             fontWeight: FontWeight.w700,
-                            letterSpacing: -1,
+                            letterSpacing: -.5,
                           ),
                           decoration: const InputDecoration(
                             border: InputBorder.none,
@@ -758,25 +782,12 @@ class NoteEditorPane extends StatelessWidget {
                           ),
                         const SizedBox(height: 19),
                         Expanded(
-                          child: TextField(
+                          child: RichNoteEditor(
+                            key: ValueKey(summary.id),
                             controller: body,
                             focusNode: bodyFocus,
-                            readOnly: !editable || changing,
-                            onChanged: (_) => onEdit(),
-                            maxLines: null,
-                            expands: true,
-                            keyboardType: TextInputType.multiline,
-                            textAlignVertical: TextAlignVertical.top,
-                            style: theme.textTheme.bodyLarge?.copyWith(
-                              fontSize: 16,
-                              height: 1.66,
-                              letterSpacing: 0,
-                            ),
-                            decoration: InputDecoration(
-                              border: InputBorder.none,
-                              isCollapsed: true,
-                              hintText: editable ? '写下要记的内容…' : '此笔记没有可显示的文字',
-                            ),
+                            scrollController: bodyScroll,
+                            editable: editable && !changing,
                           ),
                         ),
                       ],

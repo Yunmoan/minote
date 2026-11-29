@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:flutter/foundation.dart';
 
 import 'xiaomi_notes.dart';
 
@@ -33,6 +34,13 @@ class XiaomiWebSession {
   bool get isClosed => _closed;
   Future<void> get onClose => _window.onClose;
   Stream<WebviewLoadError> get onLoadError => _window.onLoadError;
+  Listenable get navigation => _window.navigationState;
+  bool get isOnNotesPage {
+    final state = _window.navigationState.value;
+    return !_closed &&
+        !state.isLoading &&
+        _isNotesUri(Uri.tryParse(state.url ?? ''));
+  }
 
   static Future<XiaomiWebSession> open({
     required String profileDirectory,
@@ -91,7 +99,7 @@ class XiaomiWebSession {
       if (_closed) throw _closedError;
     }
     if (initialized != true) {
-      throw const CloudImportException('请先在小米窗口完成登录，等笔记页面打开后再继续。');
+      throw const XiaomiSignInRequired();
     }
     _documentToken = token;
   }
@@ -168,7 +176,7 @@ class XiaomiWebSession {
       }
       final status = payload['status'];
       if (status == 401 || status == 403) {
-        throw const CloudImportException('请在小米窗口完成登录和安全验证，再重新拉取。');
+        throw const XiaomiSignInRequired();
       }
       if (status == 429) {
         throw const CloudImportException('小米云暂时限制了请求频率，请稍后重试。');
@@ -195,19 +203,20 @@ class XiaomiWebSession {
     final uri = message.url;
     final payload = message.data;
     if (message.origin != _origin ||
-        uri == null ||
-        !const {
-          '/note',
-          '/note/',
-          '/note/h5',
-          '/note/h5/',
-        }.contains(uri.path) ||
+        !_isNotesUri(uri) ||
         payload is! Map<String, Object?>) {
       return;
     }
     final id = payload['id'];
     if (id is String) _pending.remove(id)?.complete(payload);
   }
+
+  static bool _isNotesUri(Uri? uri) =>
+      uri != null &&
+      uri.scheme == 'https' &&
+      uri.host == 'i.mi.com' &&
+      uri.port == 443 &&
+      const {'/note', '/note/', '/note/h5', '/note/h5/'}.contains(uri.path);
 
   void _fail(String requestId, CloudImportException error) =>
       _pending.remove(requestId)?.completeError(error);
@@ -219,6 +228,10 @@ class XiaomiWebSession {
     }
     _pending.clear();
   }
+}
+
+class XiaomiSignInRequired extends CloudImportException {
+  const XiaomiSignInRequired() : super('请在小米窗口完成登录和安全验证，再重新拉取。');
 }
 
 const _closedError = CloudImportException('小米窗口已关闭。');

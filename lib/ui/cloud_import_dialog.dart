@@ -25,6 +25,8 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
   XiaomiWebSession? _session;
   StreamSubscription<WebviewLoadError>? _loadErrors;
   CloudImportProgress? _progress;
+  Timer? _autoRead;
+  bool _triedLanding = false;
   String? _error;
   bool _opening = false;
   bool _saving = false;
@@ -43,6 +45,9 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
         return;
       }
       _session = session;
+      _triedLanding = false;
+      session.navigation.addListener(_onNavigation);
+      _onNavigation();
       _loadErrors = session.onLoadError.listen((_) {
         if (mounted && _session == session && _progress == null) {
           setState(() => _error = '小米页面加载失败。可在小米窗口重载，或关闭后重新打开。');
@@ -51,6 +56,8 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
       unawaited(
         session.onClose.then((_) {
           if (!mounted || _session != session) return;
+          session.navigation.removeListener(_onNavigation);
+          _autoRead?.cancel();
           unawaited(_loadErrors?.cancel());
           _loadErrors = null;
           setState(() => _session = null);
@@ -65,9 +72,28 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
     }
   }
 
-  Future<void> _pull() async {
+  void _onNavigation() {
     final session = _session;
-    if (session == null) return;
+    if (session == null || !session.isOnNotesPage) {
+      _triedLanding = false;
+      _autoRead?.cancel();
+      return;
+    }
+    if (_triedLanding || _progress != null || (_autoRead?.isActive ?? false)) {
+      return;
+    }
+    _autoRead = Timer(const Duration(milliseconds: 650), () {
+      if (mounted && session.isOnNotesPage) {
+        unawaited(_pull(automatic: true));
+      }
+    });
+  }
+
+  Future<void> _pull({bool automatic = false}) async {
+    final session = _session;
+    if (session == null || _progress != null) return;
+    _autoRead?.cancel();
+    _triedLanding = true;
     setState(() {
       _error = null;
       _progress = const CloudImportProgress();
@@ -88,6 +114,8 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
       );
       await _close(session);
       if (mounted) Navigator.pop(context, snapshot);
+    } on XiaomiSignInRequired catch (error) {
+      if (mounted && !automatic) setState(() => _error = error.message);
     } on CloudImportException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (error, stack) {
@@ -104,6 +132,7 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
           _progress = null;
           _saving = false;
         });
+        _onNavigation();
       }
     }
   }
@@ -118,6 +147,8 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
 
   @override
   void dispose() {
+    _session?.navigation.removeListener(_onNavigation);
+    _autoRead?.cancel();
     unawaited(_loadErrors?.cancel());
     unawaited(_close(_session));
     super.dispose();
@@ -133,7 +164,8 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
       (final current?, _, _, _) =>
         total == null ? '正在读取小米云列表…' : '正在读取正文 ${current.read} / $total',
       (_, true, _, _) => '正在打开小米网页…',
-      (_, _, final session?, _) when !session.isClosed => '登录后回到此窗口，点击「开始拉取」。',
+      (_, _, final session?, _) when !session.isClosed =>
+        '完成登录后会自动拉取。也可以回到这里手动开始。',
       _ => '在小米官方窗口扫码，或使用小米账号登录。',
     };
 

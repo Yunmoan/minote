@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_quill/flutter_quill.dart'
+    show FlutterQuillLocalizations;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -48,7 +50,10 @@ class _MiNoteAppState extends State<MiNoteApp> {
     darkTheme: notebookTheme(Brightness.dark),
     locale: const Locale('zh', 'CN'),
     supportedLocales: const [Locale('zh', 'CN')],
-    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    localizationsDelegates: const [
+      ...GlobalMaterialLocalizations.delegates,
+      FlutterQuillLocalizations.delegate,
+    ],
     home: FutureBuilder(
       future: _initializing,
       builder: (context, snapshot) {

@@ -6,6 +6,8 @@ import 'dart:ui' show AppExitResponse;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_quill/flutter_quill.dart' as quill;
+import 'package:markdown_quill/markdown_quill.dart';
 import 'package:path/path.dart' as p;
 
 import '../cloud/xiaomi_notes.dart';
@@ -28,14 +30,31 @@ class Workspace extends StatefulWidget {
   State<Workspace> createState() => _WorkspaceState();
 }
 
-typedef _Draft = ({String id, String title, String body});
+quill.Document _readDocument(Note? note) {
+  if (note?.richText case final richText?) {
+    try {
+      return quill.Document.fromJson(jsonDecode(richText) as List<dynamic>);
+    } catch (_) {
+      // Plain text remains available if an older editor cannot read the delta.
+    }
+  }
+  final text = note?.body ?? '';
+  return text.isEmpty
+      ? quill.Document()
+      : quill.Document.fromJson([
+          {'insert': '$text\n'},
+        ]);
+}
+
+typedef _Draft = ({String id, int revision});
 
 class _WorkspaceState extends State<Workspace> {
   final _search = TextEditingController();
   final _title = TextEditingController();
-  final _body = TextEditingController();
+  final _body = quill.QuillController.basic();
   final _searchFocus = FocusNode();
   final _bodyFocus = FocusNode();
+  final _bodyScroll = ScrollController();
   final _listScroll = ScrollController();
   late final AppLifecycleListener _lifecycle;
   NoteFilter _filter = const NoteFilter(NoteCollection.all);
@@ -43,6 +62,10 @@ class _WorkspaceState extends State<Workspace> {
   List<NoteSummary> _items = [];
   Note? _active;
   _Draft? _draft;
+  StreamSubscription<quill.DocChange>? _bodyChanges;
+  int _revision = 0;
+  String _committedTitle = '';
+  bool _settingEditor = false;
   Future<bool>? _saving;
   Timer? _editDelay;
   Timer? _searchDelay;
@@ -61,6 +84,7 @@ class _WorkspaceState extends State<Workspace> {
     super.initState();
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
     _listScroll.addListener(_loadMoreOnScroll);
+    _title.addListener(_titleChanged);
     unawaited(_refreshList());
     unawaited(_refreshCloud());
   }
@@ -132,18 +156,24 @@ class _WorkspaceState extends State<Workspace> {
     if (_listScroll.hasClients) _listScroll.jumpTo(0);
   }
 
+  void _titleChanged() {
+    if (_settingEditor ||
+        !_title.value.composing.isCollapsed ||
+        _committedTitle == _title.text) {
+      return;
+    }
+    _committedTitle = _title.text;
+    _rememberEdit();
+  }
+
   void _rememberEdit() {
     final summary = _active?.summary;
     if (summary == null || !summary.isLocal || summary.isDeleted) return;
+    final showSaving = _draft == null || _saveError;
+    _draft = (id: summary.id, revision: ++_revision);
+    _saveError = false;
+    if (showSaving) setState(() {});
     _editDelay?.cancel();
-    if (!_title.value.composing.isCollapsed ||
-        !_body.value.composing.isCollapsed) {
-      return;
-    }
-    setState(() {
-      _draft = (id: summary.id, title: _title.text, body: _body.text);
-      _saveError = false;
-    });
     _editDelay = Timer(
       const Duration(milliseconds: 320),
       () => unawaited(_flush()),
@@ -161,7 +191,13 @@ class _WorkspaceState extends State<Workspace> {
     while (_draft != null) {
       final draft = _draft!;
       try {
-        final saved = await _store.saveLocal(draft.id, draft.title, draft.body);
+        final document = _body.document;
+        final saved = await _store.saveLocal(
+          draft.id,
+          _committedTitle,
+          document.toPlainText().replaceFirst(RegExp(r'\n$'), ''),
+          richText: jsonEncode(document.toDelta().toJson()),
+        );
         if (_draft == draft) _draft = null;
         if (mounted) {
           setState(() {
@@ -179,7 +215,7 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   Future<AppExitResponse> _onExitRequested() async {
-    if (_changing || !await _flush()) return AppExitResponse.cancel;
+    if (!await _flush()) return AppExitResponse.cancel;
     return AppExitResponse.exit;
   }
 
@@ -196,8 +232,17 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   void _setActive(Note? note) {
-    _title.text = note?.summary.title ?? '';
-    _body.text = note?.body ?? '';
+    _settingEditor = true;
+    _committedTitle = note?.summary.title ?? '';
+    _title.text = _committedTitle;
+    unawaited(_bodyChanges?.cancel());
+    final oldDocument = _body.document;
+    _body.document = _readDocument(note);
+    _body.toggledStyle = const quill.Style();
+    oldDocument.close();
+    _bodyChanges = _body.document.changes.listen((change) => _rememberEdit());
+    _settingEditor = false;
+    if (_bodyScroll.hasClients) _bodyScroll.jumpTo(0);
     setState(() {
       _active = note;
       _showEditor = note != null;
@@ -223,8 +268,16 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> _newNote() => _change(_createNote);
 
-  Future<void> _createNote({String title = '', String body = ''}) async {
-    final note = await _store.createLocal(title: title, body: body);
+  Future<void> _createNote({
+    String title = '',
+    String body = '',
+    String? richText,
+  }) async {
+    final note = await _store.createLocal(
+      title: title,
+      body: body,
+      richText: richText,
+    );
     if (!mounted) return;
     _resetSearch();
     if (_filter.collection != NoteCollection.all &&
@@ -262,7 +315,11 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> _copyToLocal() => _change(() async {
     final note = _active!;
-    await _createNote(title: note.summary.title, body: note.body);
+    await _createNote(
+      title: note.summary.title,
+      body: note.body,
+      richText: note.richText,
+    );
     if (mounted) _notice('已创建本机副本。');
   });
 
@@ -274,7 +331,8 @@ class _WorkspaceState extends State<Workspace> {
     );
     final location = await getSaveLocation(suggestedName: 'MiNote $stem.md');
     if (location == null) return;
-    final markdown = '# $title\n\n${note.body}\n';
+    final contents = DeltaToMarkdown().convert(_body.document.toDelta());
+    final markdown = '# $title\n\n$contents\n';
     await File(location.path).writeAsString(markdown, flush: true);
     if (mounted) _notice('Markdown 已导出。');
   });
@@ -374,11 +432,13 @@ class _WorkspaceState extends State<Workspace> {
     _lifecycle.dispose();
     _editDelay?.cancel();
     _searchDelay?.cancel();
+    unawaited(_bodyChanges?.cancel());
     _search.dispose();
     _title.dispose();
     _body.dispose();
     _searchFocus.dispose();
     _bodyFocus.dispose();
+    _bodyScroll.dispose();
     _listScroll.dispose();
     super.dispose();
   }
@@ -417,16 +477,20 @@ class _WorkspaceState extends State<Workspace> {
                     ? (selected) => unawaited(_selectFilter(selected))
                     : null,
               );
+              _body.readOnly =
+                  _changing ||
+                  !(_active?.summary.isLocal ?? false) ||
+                  (_active?.summary.isDeleted ?? false);
               final editor = NoteEditorPane(
                 note: _active,
                 folders: _cloud.folders,
                 title: _title,
                 body: _body,
                 bodyFocus: _bodyFocus,
+                bodyScroll: _bodyScroll,
                 changing: _changing,
                 dirty: _draft != null,
                 saveError: _saveError,
-                onEdit: _rememberEdit,
                 onPin: _pin,
                 onTrash: _trash,
                 onCopy: _copyToLocal,
@@ -435,6 +499,29 @@ class _WorkspaceState extends State<Workspace> {
                 onBack: narrow
                     ? () => setState(() => _showEditor = false)
                     : null,
+              );
+              final colors = Theme.of(context).colorScheme;
+              final sheet = DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  border: Border.all(color: colors.outlineVariant),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(1),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(13),
+                    child: narrow
+                        ? (_showEditor ? editor : list)
+                        : Row(
+                            children: [
+                              SizedBox(width: compact ? 234 : 292, child: list),
+                              const VerticalDivider(width: 1),
+                              Expanded(child: editor),
+                            ],
+                          ),
+                  ),
+                ),
               );
               return Column(
                 children: [
@@ -451,26 +538,31 @@ class _WorkspaceState extends State<Workspace> {
                     onImportText: _importText,
                     onClearCache: _clearCloud,
                   ),
-                  const Divider(),
                   Expanded(
-                    child: narrow
-                        ? (_showEditor ? editor : list)
-                        : Row(
-                            children: [
-                              SizedBox(
-                                width: compact ? 156 : 190,
-                                child: NotebookSidebar(
-                                  filter: _filter,
-                                  cloud: _cloud,
-                                  onSelect: _selectFilter,
-                                ),
-                              ),
-                              const VerticalDivider(),
-                              SizedBox(width: compact ? 238 : 296, child: list),
-                              const VerticalDivider(),
-                              Expanded(child: editor),
-                            ],
+                    child: Row(
+                      children: [
+                        if (!narrow)
+                          SizedBox(
+                            width: compact ? 157 : 190,
+                            child: NotebookSidebar(
+                              filter: _filter,
+                              cloud: _cloud,
+                              onSelect: _selectFilter,
+                            ),
                           ),
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              narrow ? 9 : 0,
+                              0,
+                              narrow ? 9 : 13,
+                              11,
+                            ),
+                            child: sheet,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               );

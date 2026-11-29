@@ -19,7 +19,13 @@ class NoteStore {
     db.execute('PRAGMA journal_mode = WAL');
     _transaction(db, () {
       final version = db.select('PRAGMA user_version').first.values.first;
-      if (version == 1) return;
+      if (version == 2) return;
+      if (version == 1) {
+        db.execute(
+          'ALTER TABLE notes ADD COLUMN rich_text TEXT; PRAGMA user_version = 2;',
+        );
+        return;
+      }
       if (version != 0) throw StateError('Unsupported notebook schema');
       db.execute('''
         CREATE TABLE notes (
@@ -33,7 +39,8 @@ class NoteStore {
           folder_id TEXT,
           pinned_at INTEGER NOT NULL DEFAULT 0,
           deleted_at INTEGER NOT NULL DEFAULT 0,
-          omitted_content INTEGER NOT NULL DEFAULT 0
+          omitted_content INTEGER NOT NULL DEFAULT 0,
+          rich_text TEXT
         );
         CREATE INDEX notes_order ON notes (
           deleted_at, pinned_at DESC, modified_at DESC, id
@@ -63,7 +70,7 @@ class NoteStore {
           VALUES ('delete', old.rowid, old.title, old.body);
           INSERT INTO notes_fts (rowid, title, body) VALUES (new.rowid, new.title, new.body);
         END;
-        PRAGMA user_version = 1;
+        PRAGMA user_version = 2;
       ''');
     });
   });
@@ -128,16 +135,25 @@ class NoteStore {
     return rows.isEmpty ? null : _note(rows.first);
   });
 
-  Future<Note> createLocal({String title = '', String body = ''}) => _run((db) {
-    final note = Note.local(title: title, body: body);
+  Future<Note> createLocal({
+    String title = '',
+    String body = '',
+    String? richText,
+  }) => _run((db) {
+    final note = Note.local(title: title, body: body, richText: richText);
     _insert(db, [note]);
     return note;
   });
 
-  Future<Note> saveLocal(String id, String title, String body) => _run((db) {
+  Future<Note> saveLocal(
+    String id,
+    String title,
+    String body, {
+    String? richText,
+  }) => _run((db) {
     final rows = db.select(
       '''
-      UPDATE notes SET title = ?, body = ?, preview = ?, modified_at = ?
+      UPDATE notes SET title = ?, body = ?, preview = ?, modified_at = ?, rich_text = ?
       WHERE id = ? AND source = 0 AND deleted_at = 0
       RETURNING *
     ''',
@@ -146,6 +162,7 @@ class NoteStore {
         body,
         notePreview(body),
         DateTime.now().millisecondsSinceEpoch,
+        richText,
         id,
       ],
     );
@@ -259,6 +276,7 @@ NoteSummary _summary(Row row) => NoteSummary(
 Note _note(Row row) => Note(
   summary: _summary(row),
   body: row['body'] as String,
+  richText: row['rich_text'] as String?,
   hasOmittedContent: row['omitted_content'] == 1,
 );
 
@@ -266,8 +284,8 @@ void _insert(Database db, List<Note> notes) {
   final statement = db.prepare('''
     INSERT INTO notes (
       id, source, title, body, preview, created_at, modified_at,
-      folder_id, pinned_at, deleted_at, omitted_content
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      folder_id, pinned_at, deleted_at, omitted_content, rich_text
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ''');
   try {
     for (final note in notes) {
@@ -284,6 +302,7 @@ void _insert(Database db, List<Note> notes) {
         summary.pinnedAt,
         summary.deletedAt,
         note.hasOmittedContent ? 1 : 0,
+        note.richText,
       ]);
     }
   } finally {

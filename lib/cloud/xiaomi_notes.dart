@@ -177,7 +177,7 @@ int _timestamp(Object? value) {
 
 bool _removed(Map<String, Object?> entry) => switch (entry['status']) {
   'deleted' || 'purged' => true,
-  _ => _timestamp(entry['deleteTime']) > 0,
+  _ => entry['deleted'] == true || _timestamp(entry['deleteTime']) > 0,
 };
 
 bool _readable(Map<String, Object?> entry) =>
@@ -216,7 +216,7 @@ Note? _convert(({Map<String, Object?> summary, String response}) result) {
   final sourceText = isSpecial
       ? _text(extra['mind_content_plain_text'] ?? fields['snippet'])
       : _text(fields['content'] ?? fields['snippet']);
-  final converted = _plainText(sourceText);
+  final converted = _convertText(sourceText);
   final body = converted.text;
   final firstLine = body.split('\n').first.trim();
   final title = [_text(extra['title']), _text(fields['subject']), firstLine]
@@ -237,6 +237,7 @@ Note? _convert(({Map<String, Object?> summary, String response}) result) {
       pinnedAt: _timestamp(settings['stickyTime']),
     ),
     body: body,
+    richText: converted.richText,
     hasOmittedContent:
         isSpecial ||
         converted.hasMedia ||
@@ -248,46 +249,22 @@ Note? _convert(({Map<String, Object?> summary, String response}) result) {
 bool _nonemptyList(Object? value) => value is List && value.isNotEmpty;
 
 final _markup = RegExp(
-  r'</?(?:div|p|br|span|img|sound|audio|video|pre|ul|ol|li|checklist|checkbox|input|strong|em|b|i|h[1-6]|script|style|iframe|object|table|a|text|blockquote)(?:[\s/>])',
+  r'</?(?:new-format|div|p|br|span|img|sound|audio|video|file|attachment|pre|ul|ol|li|checklist|checkbox|input|strong|em|b|i|u|font|h[1-6]|script|style|iframe|object|table|a|text|blockquote)(?:[\s/>])',
   caseSensitive: false,
 );
 
-({String text, bool hasMedia}) _plainText(String input) {
+({String text, String? richText, bool hasMedia}) _convertText(String input) {
   final normalized = input.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   if (!_markup.hasMatch(normalized)) {
-    return (text: normalized.trim(), hasMedia: false);
+    return (text: normalized.trim(), richText: null, hasMedia: false);
   }
 
-  final output = StringBuffer();
+  final output = _NoteTextBuilder();
   var hasMedia = false;
-  var endsOnNewline = true;
-  const blockTags = {
-    'div',
-    'p',
-    'section',
-    'pre',
-    'ul',
-    'ol',
-    'li',
-    'h1',
-    'h2',
-    'h3',
-    'h4',
-    'h5',
-    'h6',
-    'blockquote',
-    'tr',
-  };
 
-  void write(String value) {
-    if (value.isEmpty) return;
-    output.write(value.replaceAll('\u00a0', ' '));
-    endsOnNewline = value.endsWith('\n');
-  }
-
-  void visit(dom.Node node) {
+  void visit(dom.Node node, Map<String, Object?> inline, String? list) {
     if (node is dom.Text) {
-      write(node.data);
+      output.write(node.data.replaceAll('\u00a0', ' '), inline);
       return;
     }
     if (node is! dom.Element) return;
@@ -304,7 +281,7 @@ final _markup = RegExp(
       return;
     }
     if (tag == 'br') {
-      write('\n');
+      output.lineBreak();
       return;
     }
     if (const {
@@ -316,35 +293,129 @@ final _markup = RegExp(
       'file',
     }.contains(tag)) {
       hasMedia = true;
-      write(switch (tag) {
-        'img' => '[图片]',
-        'sound' || 'audio' => '[音频]',
-        'video' => '[视频]',
-        _ => '[附件]',
-      });
+      output.write(
+        switch (tag) {
+          'img' => '[图片]',
+          'sound' || 'audio' => '[音频]',
+          'video' => '[视频]',
+          _ => '[附件]',
+        },
+        {...inline, 'italic': true},
+      );
       return;
     }
-    final block = blockTags.contains(tag);
-    if (block && !endsOnNewline) write('\n');
+
+    final block = switch (tag) {
+      'li' => <String, Object?>{'list': list ?? 'bullet'},
+      'quote' || 'blockquote' => <String, Object?>{'blockquote': true},
+      'pre' => <String, Object?>{'code-block': true},
+      'h1' ||
+      'h2' ||
+      'h3' ||
+      'h4' ||
+      'h5' ||
+      'h6' => <String, Object?>{'header': int.parse(tag![1])},
+      'div' || 'p' || 'section' || 'text' || 'tr' => <String, Object?>{},
+      _ => null,
+    };
+    if (block != null) output.startLine(block);
     if (tag == 'checkbox' ||
         (tag == 'input' && node.attributes['type'] == 'checkbox')) {
       final checked = node.attributes['checked'];
-      write(
-        checked != null && checked != 'false' && checked != '0'
-            ? '- [x] '
-            : '- [ ] ',
-      );
-    } else if (tag == 'li') {
-      write('- ');
+      final complete = checked != null && checked != 'false' && checked != '0';
+      output.startLine({'list': complete ? 'checked' : 'unchecked'});
     }
+
+    final style = switch (tag) {
+      'strong' || 'b' => 'bold',
+      'em' || 'i' => 'italic',
+      'u' => 'underline',
+      's' || 'del' || 'delete' => 'strike',
+      _ => null,
+    };
+    final childInline = style == null ? inline : {...inline, style: true};
+    final childList = switch (tag) {
+      'ol' => 'ordered',
+      'ul' => 'bullet',
+      _ => list,
+    };
     for (final child in node.nodes) {
-      visit(child);
+      visit(child, childInline, childList);
     }
-    if (block && !endsOnNewline) write('\n');
+    if (block != null) output.finishBlock();
   }
 
-  for (final child in html.parseFragment(normalized).nodes) {
-    visit(child);
+  final markup = normalized.trim().replaceAll(
+    RegExp(r'<new-format\s*/\s*>', caseSensitive: false),
+    '',
+  );
+  for (final child in html.parseFragment(markup).nodes) {
+    visit(child, const {}, null);
   }
-  return (text: output.toString().trim(), hasMedia: hasMedia);
+  output.finishBlock();
+  return (
+    text: output.text.toString().trim(),
+    richText: output.operations.isEmpty ? null : jsonEncode(output.operations),
+    hasMedia: hasMedia,
+  );
+}
+
+class _NoteTextBuilder {
+  final operations = <Map<String, Object?>>[];
+  final text = StringBuffer();
+  Map<String, Object?> _lineStyle = const {};
+  bool _lineHasText = false;
+  bool _blockEnded = false;
+
+  void startLine(Map<String, Object?> style) {
+    if (_lineHasText) lineBreak();
+    if (style.isNotEmpty) _lineStyle = style;
+  }
+
+  void write(String source, Map<String, Object?> style) {
+    final value = _blockEnded
+        ? source.replaceFirst(RegExp(r'^[ \t]*\n'), '')
+        : source;
+    _blockEnded = false;
+    final parts = value.split('\n');
+    for (var i = 0; i < parts.length; i++) {
+      final part = parts[i];
+      if (part.isNotEmpty) {
+        if (!_lineHasText) {
+          text.write(switch (_lineStyle['list']) {
+            'checked' => '- [x] ',
+            'unchecked' => '- [ ] ',
+            'bullet' => '- ',
+            'ordered' => '1. ',
+            _ => '',
+          });
+        }
+        operations.add({
+          'insert': part,
+          if (style.isNotEmpty) 'attributes': style,
+        });
+        text.write(part);
+        _lineHasText = true;
+      }
+      if (i + 1 < parts.length) lineBreak();
+    }
+  }
+
+  void lineBreak() {
+    operations.add({
+      'insert': '\n',
+      if (_lineStyle.isNotEmpty) 'attributes': _lineStyle,
+    });
+    text.writeln();
+    _lineStyle = const {};
+    _lineHasText = false;
+    _blockEnded = false;
+  }
+
+  void finishBlock() {
+    if (_lineHasText || _lineStyle.isNotEmpty) {
+      lineBreak();
+      _blockEnded = true;
+    }
+  }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mi_note/notes/note.dart';
 import 'package:mi_note/notes/note_store.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   late Directory directory;
@@ -29,6 +30,37 @@ void main() {
 
   const all = NoteFilter(NoteCollection.all);
   const trash = NoteFilter(NoteCollection.trash);
+
+  test(
+    'upgrades a text-only database and stores formatting independently',
+    () async {
+      final original = await store.createLocal(title: '旧笔记', body: '已有文字');
+      final database = sqlite3.open(store.path);
+      try {
+        database.execute(
+          'ALTER TABLE notes DROP COLUMN rich_text; PRAGMA user_version = 1;',
+        );
+      } finally {
+        database.close();
+      }
+      await store.initialize();
+      expect((await store.read(original.summary.id))?.body, '已有文字');
+
+      const richText =
+          '[{"insert":"已有文字","attributes":{"bold":true}},{"insert":"\\n"}]';
+      await store.saveLocal(
+        original.summary.id,
+        '旧笔记',
+        '已有文字',
+        richText: richText,
+      );
+      expect((await store.read(original.summary.id))?.richText, richText);
+      expect(
+        (await store.list(filter: all, search: '有文字')).items.single.id,
+        original.summary.id,
+      );
+    },
+  );
 
   test(
     'local edits survive reopen, short Chinese searches and pin/trash/restore',

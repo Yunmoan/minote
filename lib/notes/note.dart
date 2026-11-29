@@ -60,10 +60,11 @@ class Note {
   const Note({
     required this.summary,
     required this.body,
+    this.richText,
     this.hasOmittedContent = false,
   });
 
-  factory Note.local({String title = '', String body = ''}) {
+  factory Note.local({String title = '', String body = '', String? richText}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final random = Random.secure();
     final suffix = List.generate(
@@ -80,11 +81,13 @@ class Note {
         modifiedAt: now,
       ),
       body: body,
+      richText: richText,
     );
   }
 
   final NoteSummary summary;
   final String body;
+  final String? richText;
   final bool hasOmittedContent;
 }
 
