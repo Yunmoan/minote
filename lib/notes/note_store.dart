@@ -352,16 +352,20 @@ class NoteStore {
 
   Future<CloudCacheState> syncCache() => _run((db) {
     final state = db.select('SELECT account_key FROM cloud_state WHERE id = 1');
+    final account = state.firstOrNull?['account_key'] as String?;
+    final decoder = db.select('SELECT value FROM preferences WHERE key = ?', [
+      _cloudTextVersionKey,
+    ]);
+    if (decoder.firstOrNull?['value'] != _cloudTextVersion) {
+      return CloudCacheState(account, const {});
+    }
     final rows = db.select(
       'SELECT cloud_id, cloud_tag FROM notes WHERE cloud_id IS NOT NULL AND cloud_tag IS NOT NULL',
     );
-    return CloudCacheState(
-      state.isEmpty ? null : state.first['account_key'] as String?,
-      {
-        for (final row in rows)
-          row['cloud_id'] as String: row['cloud_tag'] as String,
-      },
-    );
+    return CloudCacheState(account, {
+      for (final row in rows)
+        row['cloud_id'] as String: row['cloud_tag'] as String,
+    });
   });
 
   Future<String?> preference(String key) => _run((db) {

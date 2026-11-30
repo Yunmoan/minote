@@ -57,8 +57,18 @@ class NotebookToolbar extends StatelessWidget {
         : labels
         ? '搜索标题和正文'
         : '搜索笔记';
-    Widget dragArea(Widget child) =>
-        customTitleBar ? DragToMoveArea(child: child) : child;
+    Widget dragArea(Widget child) {
+      if (!customTitleBar) return child;
+      final area = DragToMoveArea(child: child);
+      return Platform.isWindows
+          ? GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onSecondaryTapUp: (_) => windowManager.popUpWindowMenu(),
+              child: area,
+            )
+          : area;
+    }
+
     return SizedBox(
       height: customTitleBar ? 55 : 61,
       child: Padding(

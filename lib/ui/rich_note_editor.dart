@@ -54,82 +54,90 @@ class RichNoteEditor extends StatelessWidget {
           none,
           null,
         );
-    return quill.QuillEditor(
-      controller: controller,
-      focusNode: focusNode,
-      scrollController: scrollController,
-      config: quill.QuillEditorConfig(
-        expands: true,
-        checkBoxReadOnly: !editable,
-        placeholder: editable ? '写下要记的内容…' : '此笔记没有可显示的文字',
-        unknownEmbedBuilder: const _AttachmentPlaceholder(),
-        embedBuilders: noteEmbedBuilders,
-        customStyleBuilder: (attribute) {
-          if (attribute == quill.Attribute.checked) {
-            return TextStyle(color: colors.onSurfaceVariant);
-          }
-          if (attribute == noteHighlight) {
-            return const TextStyle(color: Color(0xff292318));
-          }
-          return const TextStyle();
-        },
-        padding: const EdgeInsets.only(bottom: 24),
-        textSelectionThemeData: TextSelectionThemeData(
-          cursorColor: colors.primary,
-          selectionColor: colors.primary.withValues(alpha: .26),
-        ),
-        customStyles: quill.DefaultStyles(
-          paragraph: quill.DefaultTextBlockStyle(
-            text,
-            side,
-            none,
-            const quill.VerticalSpacing(0, 6),
-            null,
+    return Scrollbar(
+      controller: scrollController,
+      child: quill.QuillEditor(
+        controller: controller,
+        focusNode: focusNode,
+        scrollController: scrollController,
+        config: quill.QuillEditorConfig(
+          expands: true,
+          checkBoxReadOnly: !editable,
+          placeholder: editable ? '写下要记的内容…' : '此笔记没有可显示的文字',
+          unknownEmbedBuilder: const _AttachmentPlaceholder(),
+          embedBuilders: noteEmbedBuilders,
+          customStyleBuilder: (attribute) {
+            if (attribute == quill.Attribute.checked) {
+              return TextStyle(color: colors.onSurfaceVariant);
+            }
+            if (attribute == noteHighlight) {
+              return const TextStyle(color: Color(0xff292318));
+            }
+            return const TextStyle();
+          },
+          padding: const EdgeInsets.only(bottom: 24),
+          textSelectionThemeData: TextSelectionThemeData(
+            cursorColor: colors.primary,
+            selectionColor: colors.primary.withValues(alpha: .26),
           ),
-          h1: heading(22, 12),
-          h2: heading(20, 8),
-          h3: heading(18, 8),
-          h4: heading(16, 6),
-          h5: heading(16, 6),
-          h6: heading(16, 6),
-          lists: quill.DefaultListBlockStyle(
-            text,
-            side,
-            const quill.VerticalSpacing(4, 8),
-            const quill.VerticalSpacing(0, 2),
-            null,
-            _NoteCheckboxBuilder(editable),
-          ),
-          quote: quill.DefaultTextBlockStyle(
-            text.copyWith(color: colors.onSurfaceVariant),
-            const quill.HorizontalSpacing(12, 4),
-            const quill.VerticalSpacing(6, 10),
-            const quill.VerticalSpacing(0, 3),
-            BoxDecoration(
-              border: Border(left: BorderSide(color: colors.outline, width: 2)),
+          customStyles: quill.DefaultStyles(
+            paragraph: quill.DefaultTextBlockStyle(
+              text,
+              side,
+              none,
+              const quill.VerticalSpacing(0, 6),
+              null,
             ),
-          ),
-          code: quill.DefaultTextBlockStyle(
-            text.copyWith(fontSize: 14 * scale, fontFamily: 'monospace'),
-            side,
-            const quill.VerticalSpacing(6, 10),
-            none,
-            BoxDecoration(
-              color: colors.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(6),
+            h1: heading(22, 12),
+            h2: heading(20, 8),
+            h3: heading(18, 8),
+            h4: heading(16, 6),
+            h5: heading(16, 6),
+            h6: heading(16, 6),
+            lists: quill.DefaultListBlockStyle(
+              text,
+              side,
+              const quill.VerticalSpacing(4, 8),
+              const quill.VerticalSpacing(0, 2),
+              null,
+              _NoteCheckboxBuilder(editable),
             ),
-          ),
-          inlineCode: quill.InlineCodeStyle(
-            style: text.copyWith(fontSize: 14 * scale, fontFamily: 'monospace'),
-            backgroundColor: colors.surfaceContainerHigh,
-            radius: const Radius.circular(4),
-          ),
-          placeHolder: quill.DefaultTextBlockStyle(
-            text.copyWith(color: colors.onSurfaceVariant),
-            side,
-            none,
-            none,
-            null,
+            quote: quill.DefaultTextBlockStyle(
+              text.copyWith(color: colors.onSurfaceVariant),
+              const quill.HorizontalSpacing(12, 4),
+              const quill.VerticalSpacing(6, 10),
+              const quill.VerticalSpacing(0, 3),
+              BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: colors.outline, width: 2),
+                ),
+              ),
+            ),
+            code: quill.DefaultTextBlockStyle(
+              text.copyWith(fontSize: 14 * scale, fontFamily: 'monospace'),
+              side,
+              const quill.VerticalSpacing(6, 10),
+              none,
+              BoxDecoration(
+                color: colors.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+            inlineCode: quill.InlineCodeStyle(
+              style: text.copyWith(
+                fontSize: 14 * scale,
+                fontFamily: 'monospace',
+              ),
+              backgroundColor: colors.surfaceContainerHigh,
+              radius: const Radius.circular(4),
+            ),
+            placeHolder: quill.DefaultTextBlockStyle(
+              text.copyWith(color: colors.onSurfaceVariant),
+              side,
+              none,
+              none,
+              null,
+            ),
           ),
         ),
       ),
@@ -167,23 +175,27 @@ class _NoteCheckbox extends StatelessWidget {
       label: checked ? '已完成' : '未完成',
       child: Padding(
         padding: const EdgeInsetsDirectional.only(end: 9),
-        child: Material(
-          color: checked ? colors.onSurfaceVariant : Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(4),
-            side: BorderSide(
-              color: checked ? colors.onSurfaceVariant : colors.outline,
-            ),
-          ),
-          child: InkWell(
-            onTap: onToggle,
-            borderRadius: BorderRadius.circular(4),
-            child: SizedBox(
-              height: 17,
-              width: 17,
-              child: checked
-                  ? Icon(Icons.check_rounded, size: 13, color: colors.surface)
-                  : null,
+        child: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          widthFactor: 1,
+          heightFactor: 1,
+          child: SizedBox.square(
+            dimension: 17,
+            child: Material(
+              color: checked ? colors.onSurfaceVariant : Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+                side: BorderSide(
+                  color: checked ? colors.onSurfaceVariant : colors.outline,
+                ),
+              ),
+              child: InkWell(
+                onTap: onToggle,
+                borderRadius: BorderRadius.circular(4),
+                child: checked
+                    ? Icon(Icons.check_rounded, size: 13, color: colors.surface)
+                    : null,
+              ),
             ),
           ),
         ),

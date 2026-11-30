@@ -458,20 +458,17 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     String title = '',
     String body = '',
     String? richText,
-    bool sync = false,
   }) async {
     final note = await _store.createLocal(
       title: title,
       body: body,
       richText: richText,
-      sync: sync,
     );
-    if (sync && mounted) _scheduleSync(Duration.zero);
     if (!mounted) return;
     _todoCompleted = null;
     _resetSearch();
     if (_filter.collection != NoteCollection.all) {
-      _filter = NoteFilter(sync ? NoteCollection.xiaomi : NoteCollection.local);
+      _filter = const NoteFilter(NoteCollection.local);
     }
     _setActive(note);
     _focusNewNote(note.summary.id);

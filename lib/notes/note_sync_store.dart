@@ -1,5 +1,8 @@
 part of 'note_store.dart';
 
+const _cloudTextVersionKey = 'cloud_text_version';
+const _cloudTextVersion = '1';
+
 class CloudCacheState {
   const CloudCacheState(this.accountKey, this.tags);
 
@@ -201,6 +204,10 @@ extension NoteCloudSyncStore on NoteStore {
         '''INSERT INTO cloud_state (id, imported_at, account_key) VALUES (1, ?, ?)
             ON CONFLICT(id) DO UPDATE SET imported_at = excluded.imported_at, account_key = excluded.account_key''',
         [DateTime.now().millisecondsSinceEpoch, accountKey],
+      );
+      db.execute(
+        'INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?)',
+        [_cloudTextVersionKey, _cloudTextVersion],
       );
     });
     return conflicts;
