@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'app_identity.dart';
 import 'notes/note_store.dart';
 import 'ui/notebook_theme.dart';
 import 'ui/notebook_preferences.dart';
@@ -26,29 +27,29 @@ Future<void> main() async {
           minimumSize: const Size(540, 440),
           titleBarStyle: TitleBarStyle.hidden,
           windowButtonVisibility: Platform.isMacOS,
-          title: 'MiNote',
+          title: appDisplayName,
         ),
       );
       customTitleBar = true;
     } on PlatformException catch (error) {
-      debugPrint('MiNote window: ${error.code}');
+      debugPrint('$appDisplayName window: ${error.code}');
     } on MissingPluginException {
       // The platform runner still has its standard window decorations.
     }
   }
-  runApp(MiNoteApp(customTitleBar: customTitleBar));
+  runApp(WorkshopApp(customTitleBar: customTitleBar));
 }
 
-class MiNoteApp extends StatefulWidget {
-  const MiNoteApp({super.key, this.customTitleBar = false});
+class WorkshopApp extends StatefulWidget {
+  const WorkshopApp({super.key, this.customTitleBar = false});
 
   final bool customTitleBar;
 
   @override
-  State<MiNoteApp> createState() => _MiNoteAppState();
+  State<WorkshopApp> createState() => _WorkshopAppState();
 }
 
-class _MiNoteAppState extends State<MiNoteApp> {
+class _WorkshopAppState extends State<WorkshopApp> {
   NotebookPreferences _preferences = const NotebookPreferences();
   late Future<({NoteStore store, String profile})> _initializing =
       _initialize();
@@ -60,7 +61,9 @@ class _MiNoteAppState extends State<MiNoteApp> {
       directory = Directory(override).absolute;
     } else {
       final support = await getApplicationSupportDirectory();
-      directory = Directory(p.join(support.path, 'MiNote'));
+      directory = Directory(
+        notebookDataPath(support.path, windows: Platform.isWindows),
+      );
     }
     await directory.create(recursive: true);
     final store = NoteStore(p.join(directory.path, 'notes.sqlite3'));
@@ -74,7 +77,7 @@ class _MiNoteAppState extends State<MiNoteApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'MiNote',
+    title: appDisplayName,
     debugShowCheckedModeBanner: false,
     themeMode: _preferences.themeMode,
     theme: notebookTheme(Brightness.light, _preferences),

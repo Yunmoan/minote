@@ -12,24 +12,26 @@ class TodoPane extends StatefulWidget {
   const TodoPane({
     super.key,
     required this.store,
+    required this.items,
     required this.completed,
     required this.connected,
     required this.search,
-    required this.revision,
     required this.onSection,
     required this.onSync,
     required this.onChanged,
+    required this.onRefresh,
     this.syncError,
     this.onBack,
   });
 
   final NoteStore store;
+  final List<TodoItem> items;
   final bool completed, connected;
   final String search;
-  final int revision;
   final String? syncError;
   final ValueChanged<bool> onSection;
   final VoidCallback onSync, onChanged;
+  final Future<void> Function() onRefresh;
   final VoidCallback? onBack;
 
   @override
@@ -37,19 +39,7 @@ class TodoPane extends StatefulWidget {
 }
 
 class TodoPaneState extends State<TodoPane> {
-  late Future<List<TodoItem>> _items = widget.store.listTodos();
   final _busy = <String>{};
-
-  @override
-  void didUpdateWidget(covariant TodoPane oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.revision != widget.revision ||
-        oldWidget.store != widget.store) {
-      _items = widget.store.listTodos();
-    }
-  }
-
-  void _reload() => setState(() => _items = widget.store.listTodos());
 
   Future<void> create() => _edit();
 
@@ -60,13 +50,13 @@ class TodoPaneState extends State<TodoPane> {
     );
     if (text == null || !mounted) return;
     if (item == null) {
-      await _mutate(null, () async {
+      final saved = await _mutate(null, () async {
         await widget.store.createTodo(text, sync: widget.connected);
-        if (mounted && widget.completed != text.done) {
-          widget.onSection(text.done);
-        }
         return true;
       }, cloud: widget.connected);
+      if (saved && mounted && widget.completed != text.done) {
+        widget.onSection(text.done);
+      }
       return;
     }
     await _mutate(
@@ -76,23 +66,27 @@ class TodoPaneState extends State<TodoPane> {
     );
   }
 
-  Future<void> _mutate(
+  Future<bool> _mutate(
     String? id,
     Future<bool> Function() action, {
     required bool cloud,
   }) async {
-    if (id != null && !_busy.add(id)) return;
+    if (id != null && !_busy.add(id)) return false;
+    final refresh = widget.onRefresh;
+    final changed = widget.onChanged;
     setState(() {});
     try {
       final ok = await action();
-      if (!mounted) return;
-      if (ok && cloud) widget.onChanged();
-      if (!ok) _notice('待办有更新，请重新打开后再操作。');
+      if (ok && cloud) changed();
+      if (!ok && mounted) _notice('待办有更新，请重新打开后再操作。');
+      return ok;
     } catch (_) {
       if (mounted) _notice('无法保存待办，请重试。');
+      return false;
     } finally {
+      await refresh();
       if (id != null) _busy.remove(id);
-      if (mounted) _reload();
+      if (mounted) setState(() {});
     }
   }
 
@@ -203,21 +197,9 @@ class TodoPaneState extends State<TodoPane> {
             ),
           ),
         Expanded(
-          child: FutureBuilder(
-            future: _items,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return Center(
-                  child: TextButton(
-                    onPressed: _reload,
-                    child: const Text('读取失败，点此重试'),
-                  ),
-                );
-              }
-              if (!snapshot.hasData) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final visible = snapshot.data!.where((item) {
+          child: Builder(
+            builder: (context) {
+              final visible = widget.items.where((item) {
                 final text = item.text;
                 return text.done == widget.completed &&
                     (query.isEmpty ||

@@ -1,16 +1,6 @@
 part of 'note_store.dart';
 
 extension NotebookTodos on NoteStore {
-  Future<List<TodoItem>> listTodos() => _run(
-    (db) => db
-        .select(
-          'SELECT * FROM todos WHERE pending != ? ORDER BY modified_at DESC, id',
-          [TodoPending.delete.index],
-        )
-        .map(_todo)
-        .toList(),
-  );
-
   Future<TodoItem> createTodo(TodoText text, {bool sync = false}) => _run((db) {
     final id = newLocalId();
     return _todo(

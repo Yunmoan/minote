@@ -4,6 +4,7 @@ import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
 
+import '../app_identity.dart';
 import '../cloud/cloud_sync.dart';
 import '../cloud/xiaomi_notes.dart';
 import '../cloud/xiaomi_web_session.dart';
@@ -118,7 +119,7 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
     } catch (error, stack) {
       const stage = '同步小米云';
       debugPrint(
-        'MiNote $stage ${error.runtimeType}\n${stack.toString().split('\n').take(5).join('\n')}',
+        '$appDisplayName $stage ${error.runtimeType}\n${stack.toString().split('\n').take(5).join('\n')}',
       );
       if (mounted) {
         setState(() => _error = '$stage失败（${error.runtimeType}），可重试。');

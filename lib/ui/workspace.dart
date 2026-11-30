@@ -10,12 +10,14 @@ import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:path/path.dart' as p;
 import 'package:window_manager/window_manager.dart';
 
+import '../app_identity.dart';
 import '../cloud/xiaomi_notes.dart';
 import '../cloud/cloud_sync.dart';
 import '../cloud/xiaomi_web_session.dart';
 import '../notes/note.dart';
 import '../notes/note_store.dart';
 import '../notes/note_text.dart';
+import '../notes/todo.dart';
 import 'cloud_import_dialog.dart';
 import 'conflict_dialog.dart';
 import 'format_preview.dart';
@@ -107,15 +109,18 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
   String? _syncStatus;
   String _lastSearch = '';
   int _listRequest = 0;
+  int _navigationRequest = 0;
   bool _hasMore = false;
-  bool _loading = true;
+  bool _loading = false;
+  bool _listReady = false;
   bool _listError = false;
   bool _saveError = false;
   bool _changing = false;
   bool _showEditor = false;
   bool _closing = false;
   bool? _todoCompleted;
-  int _todoRevision = 0;
+  List<TodoItem>? _todos;
+  int _todoRequest = 0;
   String? _todoSyncError;
 
   NoteStore get _store => widget.store;
@@ -156,10 +161,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     if (!mounted) return;
     final request = ++_listRequest;
     final offset = more ? _items.length : 0;
-    setState(() {
-      _loading = true;
-      _listError = false;
-    });
+    _loading = true;
     try {
       final page = await _store.list(
         filter: _filter,
@@ -167,18 +169,20 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
         offset: offset,
       );
       if (!mounted || request != _listRequest) return;
-      setState(() {
-        _items = more ? [..._items, ...page.items] : page.items;
-        _hasMore = page.hasMore;
-        _loading = false;
-      });
+      setState(() => _acceptList(page, append: more));
     } catch (_) {
       if (!mounted || request != _listRequest) return;
-      setState(() {
-        _listError = true;
-        _loading = false;
-      });
+      _loading = false;
+      if (!_listReady) setState(() => _listError = true);
     }
+  }
+
+  void _acceptList(NotesPage page, {bool append = false}) {
+    _items = append ? [..._items, ...page.items] : page.items;
+    _hasMore = page.hasMore;
+    _loading = false;
+    _listError = false;
+    _listReady = true;
   }
 
   void _loadMoreOnScroll() {
@@ -193,6 +197,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
   void _changeSearch(String value) {
     if (value == _lastSearch) return;
     _lastSearch = value;
+    _navigationRequest++;
     if (_todoCompleted != null) {
       setState(() {});
       return;
@@ -337,6 +342,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
 
   Future<void> _change(Future<void> Function() operation) async {
     if (_changing) return;
+    _navigationRequest++;
     setState(() => _changing = true);
     try {
       if (await _flush() && mounted) await operation();
@@ -347,7 +353,24 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     }
   }
 
+  Future<void> _navigate(Future<VoidCallback?> Function() prepare) async {
+    if (_changing) return;
+    final request = ++_navigationRequest;
+    bool current() => mounted && request == _navigationRequest;
+    try {
+      if (!await _flush() || !current()) return;
+      final show = await prepare();
+      if (show != null && current() && await _flush() && current()) show();
+    } catch (_) {
+      if (current()) _notice('无法打开此页面，请重试。');
+    }
+  }
+
   void _setActive(Note? note) {
+    if (note == null && _active == null) {
+      setState(() => _showEditor = false);
+      return;
+    }
     if (_newDraftId != note?.summary.id) _newDraftId = null;
     _settingEditor = true;
     _committedTitle = note?.summary.title ?? '';
@@ -404,23 +427,46 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     await _refreshList();
   });
 
-  Future<void> _selectFilter(NoteFilter filter) => _change(() async {
-    if (_filter == filter && _todoCompleted == null) return;
-    _resetSearch();
-    _todoCompleted = null;
-    _filter = filter;
-    _setActive(null);
-    await _refreshList();
+  Future<void> _selectFilter(NoteFilter filter) => _navigate(() async {
+    if (_filter == filter && _todoCompleted == null) return null;
+    final page = await _store.list(filter: filter);
+    return () {
+      _listRequest++;
+      _resetSearch();
+      _filter = filter;
+      _todoCompleted = null;
+      _acceptList(page);
+      _setActive(null);
+    };
   });
 
-  Future<void> _selectTodo(bool completed) => _change(() async {
-    if (_todoCompleted == completed) return;
-    if (_todoCompleted == null) {
-      _resetSearch();
-      _setActive(null);
-    }
-    setState(() => _todoCompleted = completed);
+  Future<void> _selectTodo(bool completed) => _navigate(() async {
+    if (_todoCompleted == completed) return null;
+    final items = _todos ?? await _store.listTodos();
+    return () {
+      if (_todoCompleted == null) {
+        _resetSearch();
+        _setActive(null);
+      }
+      setState(() {
+        _todos ??= items;
+        _todoCompleted = completed;
+      });
+    };
   });
+
+  Future<void> _refreshTodos() async {
+    if (!mounted) return;
+    final request = ++_todoRequest;
+    try {
+      final items = await _store.listTodos();
+      if (mounted && request == _todoRequest) setState(() => _todos = items);
+    } catch (_) {
+      if (mounted && request == _todoRequest && _todoCompleted != null) {
+        _notice('暂时无法刷新待办。');
+      }
+    }
+  }
 
   void _newItem() {
     if (_todoCompleted == null) {
@@ -430,28 +476,42 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     }
   }
 
-  Future<void> _selectNote(String id) => _change(() async {
+  Future<void> _selectNote(String id) => _navigate(() async {
     if (_active?.summary.id == id) {
-      setState(() => _showEditor = true);
-      return;
+      return () => setState(() => _showEditor = true);
     }
     final note = await _store.read(id);
-    if (mounted) _setActive(note);
+    return () {
+      if (note == null) {
+        _notice('这条笔记已移除。');
+        unawaited(_refreshList());
+      } else {
+        _setActive(note);
+      }
+    };
   });
 
-  Future<void> _newNote() => _change(() async {
+  Future<void> _newNote() => _navigate(() async {
     final note = Note.local();
-    _newDraftId = note.summary.id;
-    _newDraftInCloud = _connected && widget.preferences.newNotesInCloud;
-    _resetSearch();
-    if (_filter.collection != NoteCollection.all) {
-      _filter = NoteFilter(
-        _newDraftInCloud ? NoteCollection.xiaomi : NoteCollection.local,
-      );
-    }
-    _setActive(note);
-    _focusNewNote(note.summary.id);
-    await _refreshList();
+    final sync = _connected && widget.preferences.newNotesInCloud;
+    final filter = _filter.collection == NoteCollection.all
+        ? _filter
+        : NoteFilter(sync ? NoteCollection.xiaomi : NoteCollection.local);
+    final page = filter != _filter || _search.text.isNotEmpty
+        ? await _store.list(filter: filter)
+        : null;
+    return () {
+      if (page != null) {
+        _listRequest++;
+        _acceptList(page);
+      }
+      _filter = filter;
+      _newDraftId = note.summary.id;
+      _newDraftInCloud = sync;
+      _resetSearch();
+      _setActive(note);
+      _focusNewNote(note.summary.id);
+    };
   });
 
   Future<void> _createNote({
@@ -550,7 +610,9 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     final stem = String.fromCharCodes(
       title.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_').runes.take(80),
     );
-    final location = await getSaveLocation(suggestedName: 'MiNote $stem.md');
+    final location = await getSaveLocation(
+      suggestedName: '$appDisplayName $stem.md',
+    );
     if (location == null) return;
     final contents = writeMarkdown(_body.document);
     final markdown = '# $title\n\n$contents\n';
@@ -634,6 +696,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
   });
 
   void _scheduleSync([Duration? delay]) {
+    if (!mounted) return;
     if (!_connected || _needsLogin || !widget.preferences.autoSync) {
       _autoSyncTimer?.cancel();
       _scheduledSync = null;
@@ -705,7 +768,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
         setState(() => _syncStatus = '同步待重试');
         if (manual) _notice('同步暂时失败。');
       }
-      debugPrint('MiNote background sync: ${error.runtimeType}');
+      debugPrint('$appDisplayName background sync: ${error.runtimeType}');
     } finally {
       try {
         await session?.close();
@@ -768,7 +831,11 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
         }
       }
     }
-    await Future.wait([_refreshCloud(), _refreshList()]);
+    await Future.wait([
+      _refreshCloud(),
+      _refreshList(),
+      if (_todos != null) _refreshTodos(),
+    ]);
     if (!mounted) return;
     final suffix = report.conflicts > 0
         ? ' · ${report.conflicts} 处冲突'
@@ -776,7 +843,6 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
         ? ' · ${report.pending} 条待确认'
         : '';
     setState(() {
-      _todoRevision++;
       _todoSyncError = report.todoError;
       _syncStatus = report.encrypted
           ? '加密笔记库 · 只读同步'
@@ -851,14 +917,17 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     await _store.clearCloud();
     if (!mounted) return;
     setState(() {
-      _todoRevision++;
       _todoSyncError = null;
     });
     if (_active?.summary.source == NoteSource.xiaomi) _setActive(null);
     if (_filter.folderId != null) {
       _filter = const NoteFilter(NoteCollection.xiaomi);
     }
-    await Future.wait([_refreshCloud(), _refreshList()]);
+    await Future.wait([
+      _refreshCloud(),
+      _refreshList(),
+      if (_todos != null) _refreshTodos(),
+    ]);
   }
 
   @override
@@ -881,6 +950,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
   }
 
   void _focusSearch() {
+    _navigationRequest++;
     setState(() => _showEditor = false);
     _searchFocus.requestFocus();
     _search.selection = TextSelection(
@@ -934,7 +1004,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
                 folders: _cloud.folders,
                 notes: _items,
                 activeId: _active?.summary.id,
-                loading: _loading,
+                loading: !_listReady,
                 failed: _listError,
                 searching: _search.text.trim().isNotEmpty,
                 controller: _listScroll,
@@ -972,7 +1042,10 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
                     : null,
                 onSave: _flush,
                 onBack: narrow
-                    ? () => setState(() => _showEditor = false)
+                    ? () => _navigate(
+                        () async =>
+                            () => setState(() => _showEditor = false),
+                      )
                     : null,
               );
               final colors = Theme.of(context).colorScheme;
@@ -990,13 +1063,14 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
                         ? TodoPane(
                             key: _todoPane,
                             store: _store,
+                            items: _todos!,
                             completed: _todoCompleted!,
                             connected: _connected,
                             search: _search.text,
-                            revision: _todoRevision,
                             syncError: _todoSyncError,
                             onSection: _selectTodo,
                             onSync: _importCloud,
+                            onRefresh: _refreshTodos,
                             onChanged: () => _scheduleSync(Duration.zero),
                             onBack: narrow
                                 ? () => unawaited(_selectFilter(_filter))

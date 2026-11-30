@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mi_note/cloud/xiaomi_todos.dart';
-import 'package:mi_note/notes/note_store.dart';
-import 'package:mi_note/notes/todo.dart';
+import 'package:minote_workshop/cloud/xiaomi_todos.dart';
+import 'package:minote_workshop/notes/note_store.dart';
+import 'package:minote_workshop/notes/todo.dart';
 import 'package:path/path.dart' as p;
 
 void main() {

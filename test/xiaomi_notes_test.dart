@@ -3,8 +3,8 @@ import 'dart:isolate';
 
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mi_note/cloud/xiaomi_notes.dart';
-import 'package:mi_note/notes/note_text.dart';
+import 'package:minote_workshop/cloud/xiaomi_notes.dart';
+import 'package:minote_workshop/notes/note_text.dart';
 
 String _envelope(Map<String, Object?> data) =>
     jsonEncode({'code': 0, 'data': data});

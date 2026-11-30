@@ -1,7 +1,7 @@
-name: mi_note
-description: "A local-first desktop notebook with Xiaomi Cloud notes and to-dos."
+name: minote_workshop
+description: "MiNote Workshop, a local-first desktop notebook with Xiaomi Cloud notes and to-dos."
 publish_to: 'none'
-version: 0.3.0+1
+version: 0.3.1+1
 
 environment:
   sdk: ^3.13.0

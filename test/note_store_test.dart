@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mi_note/notes/note.dart';
-import 'package:mi_note/notes/note_store.dart';
+import 'package:minote_workshop/notes/note.dart';
+import 'package:minote_workshop/notes/note_store.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 

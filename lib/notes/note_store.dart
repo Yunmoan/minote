@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import '../app_identity.dart';
 import 'note.dart';
 import 'todo.dart';
 
@@ -178,6 +179,16 @@ class NoteStore {
       rows.length > pageSize,
     );
   });
+
+  Future<List<TodoItem>> listTodos() => _run(
+    (db) => db
+        .select(
+          'SELECT * FROM todos WHERE pending != ? ORDER BY modified_at DESC, id',
+          [TodoPending.delete.index],
+        )
+        .map(_todo)
+        .toList(),
+  );
 
   Future<Note?> read(String id) => _run((db) {
     final rows = db.select('SELECT * FROM notes WHERE id = ?', [id]);
@@ -386,7 +397,7 @@ class NoteStore {
     final dbPath = path;
     return Isolate.run(
       () => _withDatabase(dbPath, operation),
-      debugName: 'MiNote SQLite',
+      debugName: '$appDisplayName SQLite',
     );
   }
 }

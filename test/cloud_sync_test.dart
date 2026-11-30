@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mi_note/cloud/cloud_sync.dart';
-import 'package:mi_note/cloud/xiaomi_notes.dart';
-import 'package:mi_note/notes/note.dart';
-import 'package:mi_note/notes/note_store.dart';
-import 'package:mi_note/ui/conflict_dialog.dart';
+import 'package:minote_workshop/cloud/cloud_sync.dart';
+import 'package:minote_workshop/cloud/xiaomi_notes.dart';
+import 'package:minote_workshop/notes/note.dart';
+import 'package:minote_workshop/notes/note_store.dart';
+import 'package:minote_workshop/ui/conflict_dialog.dart';
 import 'package:path/path.dart' as p;
 
 const _cloud = NoteFilter(NoteCollection.xiaomi);

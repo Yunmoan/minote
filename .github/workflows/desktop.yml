@@ -1,4 +1,4 @@
-name: Desktop builds
+name: MiNote Workshop desktop builds
 
 on:
   workflow_dispatch:
@@ -45,14 +45,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p build/packages
-          archive=build/packages/MiNote-${{ matrix.target }}-${{ runner.arch }}.tar.gz
+          archive=build/packages/MiNote-Workshop-${{ matrix.target }}-${{ runner.arch }}.tar.gz
           if [[ "$RUNNER_OS" == "macOS" ]]; then
-            tar -czf "$archive" -C "${{ matrix.bundle }}" MiNote.app
+            tar -czf "$archive" -C "${{ matrix.bundle }}" 'MiNote Workshop.app'
           else
             tar -czf "$archive" -C "${{ matrix.bundle }}" .
           fi
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: MiNote-${{ matrix.target }}-${{ runner.arch }}
+          name: MiNote-Workshop-${{ matrix.target }}-${{ runner.arch }}
           path: build/packages/*.tar.gz
           if-no-files-found: error

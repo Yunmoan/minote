@@ -5,6 +5,7 @@ import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:forui/forui.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../app_identity.dart';
 import '../notes/note.dart';
 import 'desktop_caption.dart';
 import 'rich_note_editor.dart';
@@ -99,7 +100,7 @@ class NotebookToolbar extends StatelessWidget {
                     if (labels) ...[
                       const SizedBox(width: 9),
                       Text(
-                        'MiNote',
+                        appDisplayName,
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
