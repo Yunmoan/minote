@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/flutter_quill.dart'
     show FlutterQuillLocalizations;
+import 'package:forui/forui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'notes/note_store.dart';
 import 'ui/notebook_theme.dart';
+import 'ui/notebook_preferences.dart';
 import 'ui/workspace.dart';
 
 void main() {
@@ -24,6 +26,7 @@ class MiNoteApp extends StatefulWidget {
 }
 
 class _MiNoteAppState extends State<MiNoteApp> {
+  NotebookPreferences _preferences = const NotebookPreferences();
   late Future<({NoteStore store, String profile})> _initializing =
       _initialize();
 
@@ -39,6 +42,10 @@ class _MiNoteAppState extends State<MiNoteApp> {
     await directory.create(recursive: true);
     final store = NoteStore(p.join(directory.path, 'notes.sqlite3'));
     await store.initialize();
+    final preferences = NotebookPreferences.decode(
+      await store.preference('notebook'),
+    );
+    if (mounted) setState(() => _preferences = preferences);
     return (store: store, profile: p.join(directory.path, 'WebView2'));
   }
 
@@ -46,19 +53,34 @@ class _MiNoteAppState extends State<MiNoteApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'MiNote',
     debugShowCheckedModeBanner: false,
-    theme: notebookTheme(Brightness.light),
-    darkTheme: notebookTheme(Brightness.dark),
+    themeMode: _preferences.themeMode,
+    theme: notebookTheme(Brightness.light, _preferences),
+    darkTheme: notebookTheme(Brightness.dark, _preferences),
+    builder: (context, child) =>
+        FTheme(data: notebookComponents(Theme.of(context)), child: child!),
     locale: const Locale('zh', 'CN'),
     supportedLocales: const [Locale('zh', 'CN')],
     localizationsDelegates: const [
       ...GlobalMaterialLocalizations.delegates,
       FlutterQuillLocalizations.delegate,
+      FLocalizations.delegate,
     ],
     home: FutureBuilder(
       future: _initializing,
       builder: (context, snapshot) {
         if (snapshot.data case final setup?) {
-          return Workspace(store: setup.store, profileDirectory: setup.profile);
+          return Workspace(
+            store: setup.store,
+            profileDirectory: setup.profile,
+            preferences: _preferences,
+            onPreferencesChanged: (preferences) async {
+              await setup.store.savePreference(
+                'notebook',
+                preferences.encode(),
+              );
+              if (mounted) setState(() => _preferences = preferences);
+            },
+          );
         }
         return Scaffold(
           body: Center(

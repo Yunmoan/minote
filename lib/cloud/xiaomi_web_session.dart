@@ -3,13 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/foundation.dart';
 
 import 'xiaomi_notes.dart';
 
 /// An application-owned browser profile. Authentication stays inside the
-/// official pages, and the bridge accepts only replies to pending note reads.
+/// official pages, and the bridge accepts only replies to pending note requests.
 class XiaomiWebSession {
   XiaomiWebSession._(this._window) {
     _window.addJavaScriptMessageHandler(_messageName, _receive);
@@ -25,10 +26,22 @@ class XiaomiWebSession {
     ['/note', '/note/', '/note/h5', '/note/h5/'].includes(location.pathname)
   ''';
   static final _detailPath = RegExp(r'^/note/v2/note/[a-zA-Z0-9_-]{1,160}/$');
+  static final _writePath = RegExp(
+    r'^/note/v2/(?:note(?:/[a-zA-Z0-9_-]{1,160})?|full/[a-zA-Z0-9_-]{1,160}/delete)$',
+  );
+  static const _localCookieJs = '''
+    const cookie = (name) => {
+      const prefix = name + '=';
+      const pair = document.cookie.split(';').map(x => x.trim()).find(x => x.startsWith(prefix));
+      return pair ? decodeURIComponent(pair.slice(prefix.length)) : '';
+    };
+    const account = () => cookie('userId') || cookie('cUserId');
+  ''';
 
   final Webview _window;
   final _pending = <String, Completer<Map<String, Object?>>>{};
   String? _documentToken;
+  String? _accountUserId;
   bool _closed = false;
 
   bool get isClosed => _closed;
@@ -44,6 +57,7 @@ class XiaomiWebSession {
 
   static Future<XiaomiWebSession> open({
     required String profileDirectory,
+    bool background = false,
   }) async {
     if (Platform.isWindows && !await WebviewWindow.isWebviewAvailable()) {
       throw const CloudImportException('小米登录需要 Microsoft Edge WebView2 运行时。');
@@ -53,6 +67,7 @@ class XiaomiWebSession {
         title: '小米账号登录',
         windowWidth: 1000,
         windowHeight: 700,
+        openHidden: background,
         titleBar: const TitleBarOptions(showNavigation: false),
         windows: WindowsWebviewOptions(
           userDataFolder: profileDirectory,
@@ -104,15 +119,41 @@ class XiaomiWebSession {
     _documentToken = token;
   }
 
-  Future<String> read(Uri path) async {
+  Future<String> accountKey() async {
+    final token = _documentToken;
+    if (token == null || _closed) throw const XiaomiSignInRequired();
+    final value = await _window.evaluateJavaScript('''
+      (() => {
+        if (!($_notesPageJs) || window[${jsonEncode(token)}] !== true) return null;
+        $_localCookieJs
+        return account();
+      })();
+    ''');
+    if (value is! String || value.length < 3 || value.length > 192) {
+      throw const XiaomiSignInRequired();
+    }
+    _accountUserId = value;
+    return sha256
+        .convert(utf8.encode('minote-xiaomi-account:$value'))
+        .toString();
+  }
+
+  Future<String> read(Uri path) => _request(path);
+
+  Future<String> write(Uri path, Map<String, String> fields) =>
+      _request(path, fields: fields);
+
+  Future<String> _request(Uri path, {Map<String, String>? fields}) async {
     if (_closed) throw _closedError;
     final token = _documentToken;
     if (token == null ||
         path.hasAuthority ||
         path.hasScheme ||
         path.hasFragment ||
-        (path.path != '/note/v2/full/page' &&
-            !_detailPath.hasMatch(path.path))) {
+        (fields == null
+            ? path.path != '/note/v2/full/page' &&
+                  !_detailPath.hasMatch(path.path)
+            : !_writePath.hasMatch(path.path))) {
       throw const CloudImportException('小米云请求不属于当前导入会话。');
     }
     final request = path.replace(
@@ -137,11 +178,24 @@ class XiaomiWebSession {
         if (!($_notesPageJs) || window[${jsonEncode(token)}] !== true) return false;
         const id = ${jsonEncode(id)};
         const send = (data) => window.desktopWebview.postMessage('$_messageName', { id, ...data });
+        const form = ${jsonEncode(fields)};
+        const headers = { Accept: 'application/json' };
+        let requestBody;
+        if (form !== null) {
+          $_localCookieJs
+          const token = cookie('serviceToken');
+          if (!token || account() !== ${jsonEncode(_accountUserId)}) {
+            send({ status: 401 }); return true;
+          }
+          requestBody = new URLSearchParams({ ...form, serviceToken: token });
+          headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+        }
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 20000);
         fetch(${jsonEncode(request.toString())}, {
-          method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-          signal: controller.signal, headers: { Accept: 'application/json' }
+          method: form === null ? 'GET' : 'POST',
+          credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          signal: controller.signal, headers, body: requestBody
         }).then(async (response) => {
           if (!response.ok) { send({ status: response.status }); return; }
           const content = await response.text();
@@ -181,6 +235,7 @@ class XiaomiWebSession {
       if (status == 429) {
         throw const CloudImportException('小米云暂时限制了请求频率，请稍后重试。');
       }
+      if (status == 409) throw const XiaomiVersionConflict();
       final content = payload['content'];
       if (status != 200 ||
           content is! String ||
@@ -232,6 +287,10 @@ class XiaomiWebSession {
 
 class XiaomiSignInRequired extends CloudImportException {
   const XiaomiSignInRequired() : super('请在小米窗口完成登录和安全验证，再重新拉取。');
+}
+
+class XiaomiVersionConflict extends CloudImportException {
+  const XiaomiVersionConflict() : super('手机端已更新这条笔记，本机修改会保留为冲突副本。');
 }
 
 const _closedError = CloudImportException('小米窗口已关闭。');

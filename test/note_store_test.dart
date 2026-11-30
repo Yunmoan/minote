@@ -37,9 +37,14 @@ void main() {
       final original = await store.createLocal(title: '旧笔记', body: '已有文字');
       final database = sqlite3.open(store.path);
       try {
-        database.execute(
-          'ALTER TABLE notes DROP COLUMN rich_text; PRAGMA user_version = 1;',
-        );
+        database.execute('''DROP INDEX notes_cloud_id;
+          ALTER TABLE notes DROP COLUMN cloud_id; ALTER TABLE notes DROP COLUMN cloud_tag;
+          ALTER TABLE notes DROP COLUMN cloud_format; ALTER TABLE notes DROP COLUMN cloud_extra;
+          ALTER TABLE notes DROP COLUMN cloud_pending; ALTER TABLE notes DROP COLUMN cloud_revision;
+          ALTER TABLE notes DROP COLUMN upload_key; ALTER TABLE notes DROP COLUMN upload_revision;
+          ALTER TABLE cloud_state DROP COLUMN account_key;
+          DROP TABLE preferences; DROP TABLE note_conflicts;
+          ALTER TABLE notes DROP COLUMN rich_text; PRAGMA user_version = 1;''');
       } finally {
         database.close();
       }

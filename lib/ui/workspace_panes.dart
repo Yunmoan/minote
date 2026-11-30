@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
+import 'package:forui/forui.dart';
 
 import '../notes/note.dart';
 import 'rich_note_editor.dart';
@@ -18,45 +19,44 @@ class NotebookToolbar extends StatelessWidget {
     required this.onCloud,
     required this.onImportText,
     required this.onClearCache,
+    required this.onSettings,
+    required this.syncing,
+    required this.connected,
   });
 
-  final bool labels;
+  final bool labels, changing, hasCloudCache, syncing, connected;
   final TextEditingController search;
   final FocusNode searchFocus;
   final String searchShortcut;
-  final bool changing;
-  final bool hasCloudCache;
   final ValueChanged<String> onSearch;
-  final VoidCallback onNew;
-  final VoidCallback onCloud;
-  final VoidCallback onImportText;
-  final VoidCallback onClearCache;
+  final VoidCallback onNew, onCloud, onImportText, onClearCache, onSettings;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(5),
-      borderSide: BorderSide(color: colors.outlineVariant),
-    );
+    final cloud = syncing
+        ? '同步中…'
+        : connected
+        ? '同步小米云'
+        : '连接小米云';
     return SizedBox(
-      height: 60,
+      height: 61,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: labels ? 18 : 10),
         child: Row(
           children: [
             Container(
-              width: 28,
-              height: 28,
+              width: 29,
+              height: 29,
               decoration: BoxDecoration(
                 color: colors.primary,
-                borderRadius: BorderRadius.circular(5),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(
                 Icons.sticky_note_2_outlined,
                 color: colors.onPrimary,
-                size: 18,
+                size: 19,
               ),
             ),
             if (labels) ...[
@@ -65,109 +65,80 @@ class NotebookToolbar extends StatelessWidget {
                 'MiNote',
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w700,
-                  letterSpacing: -.35,
+                ),
+              ),
+              const SizedBox(width: 18),
+              FButton(
+                size: FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                prefix: const Icon(Icons.add, size: 17),
+                onPress: changing ? null : onNew,
+                child: const Text('新建笔记'),
+              ),
+            ] else ...[
+              const SizedBox(width: 5),
+              Tooltip(
+                message: '新建笔记',
+                child: FButton.icon(
+                  size: FButtonSizeVariant.sm,
+                  variant: FButtonVariant.ghost,
+                  onPress: changing ? null : onNew,
+                  child: const Icon(Icons.add),
                 ),
               ),
             ],
-            SizedBox(width: labels ? 24 : 8),
-            if (labels)
-              FilledButton.icon(
-                onPressed: changing ? null : onNew,
-                icon: const Icon(Icons.add, size: 17),
-                label: const Text('新建笔记'),
-              )
-            else
-              IconButton(
-                onPressed: changing ? null : onNew,
-                tooltip: '新建笔记',
-                icon: const Icon(Icons.add),
-              ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
-              child: Align(
-                alignment: Alignment.center,
+              child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
-                  child: SizedBox(
-                    height: 36,
-                    child: TextField(
-                      controller: search,
-                      focusNode: searchFocus,
-                      onChanged: onSearch,
-                      maxLines: 1,
-                      textAlignVertical: TextAlignVertical.center,
-                      style: theme.textTheme.bodyMedium,
-                      decoration: InputDecoration(
-                        hintText: labels ? '搜索标题和正文' : '搜索笔记',
-                        isDense: true,
-                        filled: true,
-                        fillColor: colors.surfaceContainer,
-                        border: border,
-                        enabledBorder: border,
-                        focusedBorder: border.copyWith(
-                          borderSide: BorderSide(color: colors.primary),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                        ),
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 36,
-                          minHeight: 34,
-                        ),
-                        suffixIcon: ValueListenableBuilder(
-                          valueListenable: search,
-                          builder: (context, value, child) {
-                            if (value.text.isNotEmpty) {
-                              return IconButton(
-                                tooltip: '清除搜索',
-                                iconSize: 15,
-                                icon: const Icon(Icons.close),
-                                onPressed: () {
-                                  search.clear();
-                                  onSearch('');
-                                  searchFocus.requestFocus();
-                                },
-                              );
-                            }
-                            return labels
-                                ? Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                    ),
-                                    child: Center(
-                                      widthFactor: 1,
-                                      child: Text(
-                                        searchShortcut,
-                                        style: theme.textTheme.bodySmall,
-                                      ),
-                                    ),
-                                  )
-                                : const SizedBox.shrink();
-                          },
-                        ),
-                        suffixIconConstraints: const BoxConstraints(
-                          minHeight: 34,
-                        ),
+                  child: Tooltip(
+                    message: '搜索笔记 · $searchShortcut',
+                    child: FTextField(
+                      size: FTextFieldSizeVariant.sm,
+                      control: FTextFieldControl.managed(
+                        controller: search,
+                        onChange: (value) => onSearch(value.text),
                       ),
+                      focusNode: searchFocus,
+                      hint: labels ? '搜索标题和正文' : '搜索笔记',
+                      prefixBuilder: (_, _, _) =>
+                          const Icon(Icons.search_rounded, size: 17),
                     ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             if (labels)
-              OutlinedButton.icon(
-                onPressed: changing ? null : onCloud,
-                icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                label: const Text('拉取小米云'),
+              FButton(
+                size: FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                variant: FButtonVariant.outline,
+                prefix: const Icon(Icons.sync_rounded, size: 17),
+                onPress: changing || syncing ? null : onCloud,
+                child: Text(cloud),
               )
             else
-              IconButton(
-                onPressed: changing ? null : onCloud,
-                tooltip: '拉取小米云',
-                icon: const Icon(Icons.cloud_download_outlined),
+              Tooltip(
+                message: cloud,
+                child: FButton.icon(
+                  size: FButtonSizeVariant.sm,
+                  variant: FButtonVariant.ghost,
+                  onPress: changing || syncing ? null : onCloud,
+                  child: const Icon(Icons.sync_rounded),
+                ),
               ),
+            const SizedBox(width: 5),
+            Tooltip(
+              message: '设置',
+              child: FButton.icon(
+                size: FButtonSizeVariant.sm,
+                variant: FButtonVariant.ghost,
+                onPress: changing ? null : onSettings,
+                child: const Icon(Icons.settings_outlined, size: 19),
+              ),
+            ),
             PopupMenuButton<_WorkspaceAction>(
               enabled: !changing,
               tooltip: '更多操作',
@@ -178,12 +149,12 @@ class NotebookToolbar extends StatelessWidget {
               itemBuilder: (_) => [
                 const PopupMenuItem(
                   value: _WorkspaceAction.importText,
-                  child: Text('导入文本文件…'),
+                  child: Text('导入并预览文件…'),
                 ),
                 PopupMenuItem(
                   value: _WorkspaceAction.clearCache,
                   enabled: hasCloudCache,
-                  child: const Text('清除小米云缓存…'),
+                  child: const Text('断开小米云并清除缓存…'),
                 ),
               ],
             ),
@@ -201,6 +172,7 @@ const _collections = <(NoteCollection, String, IconData)>[
   (NoteCollection.pinned, '置顶笔记', Icons.push_pin_outlined),
   (NoteCollection.local, '本机笔记', Icons.computer_outlined),
   (NoteCollection.trash, '最近删除', Icons.delete_outline),
+  (NoteCollection.conflicts, '同步冲突', Icons.compare_arrows_rounded),
   (NoteCollection.xiaomi, '云端笔记', Icons.cloud_outlined),
 ];
 
@@ -216,11 +188,13 @@ class NotebookSidebar extends StatelessWidget {
     super.key,
     required this.filter,
     required this.cloud,
+    this.syncStatus,
     required this.onSelect,
   });
 
   final NoteFilter filter;
   final CloudLibrary cloud;
+  final String? syncStatus;
   final ValueChanged<NoteFilter> onSelect;
 
   @override
@@ -236,7 +210,7 @@ class NotebookSidebar extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(9, 23, 9, 12),
               children: [
                 const _SidebarHeading('笔记库'),
-                for (final (collection, label, icon) in _collections.take(4))
+                for (final (collection, label, icon) in _collections.take(5))
                   _NavRow(
                     label: label,
                     icon: icon,
@@ -282,9 +256,10 @@ class NotebookSidebar extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      cloud.importedAt == null
-                          ? '本机可离线使用'
-                          : '上次拉取 ${_shortDate(cloud.importedAt!)}',
+                      syncStatus ??
+                          (cloud.importedAt == null
+                              ? '本机可离线使用'
+                              : '上次同步 ${_shortDate(cloud.importedAt!)}'),
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall,
                     ),
@@ -616,6 +591,9 @@ class NoteEditorPane extends StatelessWidget {
     required this.onTrash,
     required this.onCopy,
     required this.onExport,
+    required this.onPreview,
+    this.onPublish,
+    this.onConflict,
     required this.onSave,
     this.onBack,
   });
@@ -627,7 +605,8 @@ class NoteEditorPane extends StatelessWidget {
   final FocusNode bodyFocus;
   final ScrollController bodyScroll;
   final bool changing, dirty, saveError;
-  final VoidCallback onPin, onTrash, onCopy, onExport, onSave;
+  final VoidCallback onPin, onTrash, onCopy, onExport, onSave, onPreview;
+  final VoidCallback? onPublish, onConflict;
   final VoidCallback? onBack;
 
   @override
@@ -637,7 +616,7 @@ class NoteEditorPane extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final summary = note.summary;
-    final editable = summary.isLocal && !summary.isDeleted;
+    final editable = note.editable;
     final path = summary.isLocal
         ? (summary.isDeleted ? '最近删除' : '本机笔记')
         : _collectionName(
@@ -650,7 +629,14 @@ class NoteEditorPane extends StatelessWidget {
       saveError,
       dirty,
     )) {
-      (false, _, _, _) => '小米云 · 只读缓存',
+      (false, _, _, true) => '正在保存…',
+      (false, _, true, _) => '保存失败 · 点击重试',
+      (false, _, _, _) => switch (note.cloud?.pending) {
+        CloudPending.edit || CloudPending.create => '已保存 · 等待同步',
+        CloudPending.confirmCreate => '等待云端确认',
+        CloudPending.trash => '等待同步到最近删除',
+        _ => editable ? '小米云 · 已同步' : '小米云 · 只读缓存',
+      },
       (_, true, _, _) => '等待恢复',
       (_, _, true, _) => '保存失败 · 点击重试',
       (_, _, _, true) => '正在保存…',
@@ -690,7 +676,7 @@ class NoteEditorPane extends StatelessWidget {
                         style: theme.textTheme.bodySmall,
                       ),
                     ),
-                    if (editable)
+                    if (editable && summary.isLocal)
                       IconButton(
                         onPressed: changing ? null : onPin,
                         tooltip: summary.isPinned ? '取消置顶' : '置顶',
@@ -707,11 +693,46 @@ class NoteEditorPane extends StatelessWidget {
                         tooltip: '复制到本机',
                         icon: const Icon(Icons.content_copy_outlined, size: 18),
                       ),
-                    if (summary.isDeleted)
+                    if (summary.isDeleted && summary.isLocal)
                       TextButton(
                         onPressed: changing ? null : onTrash,
                         child: const Text('恢复'),
                       ),
+                    if (onConflict != null)
+                      Tooltip(
+                        message: '查看同步冲突',
+                        child: FButton.icon(
+                          size: FButtonSizeVariant.sm,
+                          variant: FButtonVariant.ghost,
+                          onPress: changing ? null : onConflict,
+                          child: const Icon(
+                            Icons.compare_arrows_rounded,
+                            size: 18,
+                          ),
+                        ),
+                      ),
+                    if (onPublish != null)
+                      Tooltip(
+                        message: '同步到小米云',
+                        child: FButton.icon(
+                          size: FButtonSizeVariant.sm,
+                          variant: FButtonVariant.ghost,
+                          onPress: changing ? null : onPublish,
+                          child: const Icon(
+                            Icons.cloud_upload_outlined,
+                            size: 18,
+                          ),
+                        ),
+                      ),
+                    Tooltip(
+                      message: '格式预览',
+                      child: FButton.icon(
+                        size: FButtonSizeVariant.sm,
+                        variant: FButtonVariant.ghost,
+                        onPress: changing ? null : onPreview,
+                        child: const Icon(Icons.visibility_outlined, size: 18),
+                      ),
+                    ),
                     IconButton(
                       onPressed: changing ? null : onExport,
                       tooltip: '导出 Markdown',
@@ -742,6 +763,7 @@ class NoteEditorPane extends StatelessWidget {
                         controller: body,
                         focusNode: bodyFocus,
                         enabled: !changing,
+                        blockFormatting: note.cloud?.format != 'note',
                       ),
                     ),
                   ),

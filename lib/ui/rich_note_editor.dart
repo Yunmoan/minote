@@ -20,7 +20,7 @@ class RichNoteEditor extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final text = theme.textTheme.bodyLarge!.copyWith(
-      fontSize: 16,
+      fontSize: theme.textTheme.bodyLarge!.fontSize,
       height: 1.58,
       letterSpacing: 0,
     );
@@ -89,11 +89,13 @@ class RichNoteToolbar extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.enabled,
+    this.blockFormatting = true,
   });
 
   final quill.QuillController controller;
   final FocusNode focusNode;
   final bool enabled;
+  final bool blockFormatting;
 
   void _format(quill.Attribute attribute, {bool toggle = true}) {
     final selected = controller.getSelectionStyle().attributes[attribute.key];
@@ -173,40 +175,41 @@ class RichNoteToolbar extends StatelessWidget {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              PopupMenuButton<int>(
-                enabled: enabled,
-                tooltip: '段落样式',
-                onSelected: (value) => _format(switch (value) {
-                  1 => quill.Attribute.h1,
-                  2 => quill.Attribute.h2,
-                  _ => quill.Attribute.header,
-                }, toggle: false),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 0, child: Text('正文')),
-                  PopupMenuItem(value: 1, child: Text('标题 1')),
-                  PopupMenuItem(value: 2, child: Text('标题 2')),
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 7,
-                  ),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 50,
-                        child: Text(label, style: theme.textTheme.labelLarge),
-                      ),
-                      Icon(
-                        Icons.expand_more_rounded,
-                        size: 16,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ],
+              if (blockFormatting)
+                PopupMenuButton<int>(
+                  enabled: enabled,
+                  tooltip: '段落样式',
+                  onSelected: (value) => _format(switch (value) {
+                    1 => quill.Attribute.h1,
+                    2 => quill.Attribute.h2,
+                    _ => quill.Attribute.header,
+                  }, toggle: false),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 0, child: Text('正文')),
+                    PopupMenuItem(value: 1, child: Text('标题 1')),
+                    PopupMenuItem(value: 2, child: Text('标题 2')),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 7,
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 50,
+                          child: Text(label, style: theme.textTheme.labelLarge),
+                        ),
+                        Icon(
+                          Icons.expand_more_rounded,
+                          size: 16,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              rule(),
+              if (blockFormatting) rule(),
               formatButton(
                 Icons.format_bold_rounded,
                 '加粗',
@@ -223,26 +226,29 @@ class RichNoteToolbar extends StatelessWidget {
                 quill.Attribute.underline,
               ),
               rule(),
-              formatButton(
-                Icons.format_list_bulleted_rounded,
-                '项目列表',
-                quill.Attribute.ul,
-              ),
-              formatButton(
-                Icons.format_list_numbered_rounded,
-                '编号列表',
-                quill.Attribute.ol,
-              ),
+              if (blockFormatting)
+                formatButton(
+                  Icons.format_list_bulleted_rounded,
+                  '项目列表',
+                  quill.Attribute.ul,
+                ),
+              if (blockFormatting)
+                formatButton(
+                  Icons.format_list_numbered_rounded,
+                  '编号列表',
+                  quill.Attribute.ol,
+                ),
               formatButton(
                 Icons.checklist_rounded,
                 '勾选清单',
                 quill.Attribute.unchecked,
               ),
-              formatButton(
-                Icons.format_quote_outlined,
-                '引用',
-                quill.Attribute.blockQuote,
-              ),
+              if (blockFormatting)
+                formatButton(
+                  Icons.format_quote_outlined,
+                  '引用',
+                  quill.Attribute.blockQuote,
+                ),
             ],
           ),
         );

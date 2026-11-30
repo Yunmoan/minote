@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/material.dart';
+import 'package:forui/forui.dart';
 
+import '../cloud/cloud_sync.dart';
 import '../cloud/xiaomi_notes.dart';
 import '../cloud/xiaomi_web_session.dart';
 import '../notes/note_store.dart';
@@ -99,32 +101,27 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
       _progress = const CloudImportProgress();
     });
     try {
-      await session.beginRead();
-      final snapshot = await XiaomiNotes(session.read).fetch(
-        cancelled: () => !mounted || session.isClosed,
+      final report = await CloudSync(widget.store).synchronize(
+        session: session,
         onProgress: (progress) {
           if (mounted) setState(() => _progress = progress);
         },
       );
       if (!mounted || session.isClosed) return;
       setState(() => _saving = true);
-      await widget.store.replaceCloud(
-        notes: snapshot.notes,
-        folders: snapshot.folders,
-      );
       await _close(session);
-      if (mounted) Navigator.pop(context, snapshot);
+      if (mounted) Navigator.pop(context, report);
     } on XiaomiSignInRequired catch (error) {
       if (mounted && !automatic) setState(() => _error = error.message);
     } on CloudImportException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (error, stack) {
-      final stage = _saving ? '写入本机缓存' : '读取小米云笔记';
+      const stage = '同步小米云';
       debugPrint(
         'MiNote $stage ${error.runtimeType}\n${stack.toString().split('\n').take(5).join('\n')}',
       );
       if (mounted) {
-        setState(() => _error = '$stage失败（${error.runtimeType}），可重新拉取。');
+        setState(() => _error = '$stage失败（${error.runtimeType}），可重试。');
       }
     } finally {
       if (mounted) {
@@ -165,59 +162,79 @@ class _CloudImportDialogState extends State<CloudImportDialog> {
         total == null ? '正在读取小米云列表…' : '正在读取正文 ${current.read} / $total',
       (_, true, _, _) => '正在打开小米网页…',
       (_, _, final session?, _) when !session.isClosed =>
-        '完成登录后会自动拉取。也可以回到这里手动开始。',
+        '完成登录后会自动同步。也可以回到这里手动开始。',
       _ => '在小米官方窗口扫码，或使用小米账号登录。',
     };
 
     return PopScope(
       canPop: !_saving,
-      child: AlertDialog(
-        title: const Text('拉取小米云笔记'),
-        content: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('拉取云端笔记的文字和文件夹，保存在此设备供离线查看。私密和加密笔记会跳过。'),
-              const SizedBox(height: 16),
-              Text(status, style: theme.textTheme.bodySmall),
-              if (progress != null || _opening) ...[
-                const SizedBox(height: 12),
-                LinearProgressIndicator(
-                  value: !_saving && total != null && total > 0
-                      ? progress!.read / total
-                      : null,
-                ),
-              ],
-              if (_error case final message?) ...[
-                const SizedBox(height: 12),
+      child: FDialog(
+        semanticsLabel: '同步小米云笔记',
+        constraints: const BoxConstraints(maxWidth: 470),
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.all(22),
+          child: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  message,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.error,
+                  '同步小米云笔记',
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
+                const SizedBox(height: 12),
+                const Text('连接后，可在桌面编辑普通云笔记并同步到手机。文件夹和已读取的笔记可离线使用。'),
+                const SizedBox(height: 16),
+                Text(status, style: theme.textTheme.bodySmall),
+                if (progress != null || _opening) ...[
+                  const SizedBox(height: 12),
+                  LinearProgressIndicator(
+                    value: !_saving && total != null && total > 0
+                        ? progress!.read / total
+                        : null,
+                  ),
+                ],
+                if (_error case final message?) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    message,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 19),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    FButton(
+                      variant: FButtonVariant.outline,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: _saving ? null : () => Navigator.pop(context),
+                      child: const Text('取消'),
+                    ),
+                    const SizedBox(width: 8),
+                    if (_session == null)
+                      FButton(
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: _opening || progress != null ? null : _open,
+                        child: const Text('打开小米登录'),
+                      )
+                    else
+                      FButton(
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: progress != null ? null : _pull,
+                        child: const Text('开始同步'),
+                      ),
+                  ],
+                ),
               ],
-            ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          if (_session == null)
-            FilledButton(
-              onPressed: _opening || progress != null ? null : _open,
-              child: const Text('打开小米登录'),
-            )
-          else
-            FilledButton(
-              onPressed: progress != null ? null : _pull,
-              child: const Text('开始拉取'),
-            ),
-        ],
       ),
     );
   }

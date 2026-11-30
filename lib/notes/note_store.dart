@@ -4,6 +4,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'note.dart';
 
+part 'note_sync_store.dart';
+
 class NoteStore {
   NoteStore(this.path);
 
@@ -19,15 +21,12 @@ class NoteStore {
     db.execute('PRAGMA journal_mode = WAL');
     _transaction(db, () {
       final version = db.select('PRAGMA user_version').first.values.first;
-      if (version == 2) return;
+      if (version == 3) return;
       if (version == 1) {
-        db.execute(
-          'ALTER TABLE notes ADD COLUMN rich_text TEXT; PRAGMA user_version = 2;',
-        );
-        return;
+        db.execute('ALTER TABLE notes ADD COLUMN rich_text TEXT;');
       }
-      if (version != 0) throw StateError('Unsupported notebook schema');
-      db.execute('''
+      if (version == 0) {
+        db.execute('''
         CREATE TABLE notes (
           id TEXT NOT NULL PRIMARY KEY,
           source INTEGER NOT NULL CHECK (source IN (0, 1)),
@@ -70,7 +69,29 @@ class NoteStore {
           VALUES ('delete', old.rowid, old.title, old.body);
           INSERT INTO notes_fts (rowid, title, body) VALUES (new.rowid, new.title, new.body);
         END;
-        PRAGMA user_version = 2;
+      ''');
+      }
+      if (version != 0 && version != 1 && version != 2) {
+        throw StateError('Unsupported notebook schema');
+      }
+      db.execute('''
+        ALTER TABLE notes ADD COLUMN cloud_id TEXT;
+        ALTER TABLE notes ADD COLUMN cloud_tag TEXT;
+        ALTER TABLE notes ADD COLUMN cloud_format TEXT;
+        ALTER TABLE notes ADD COLUMN cloud_extra TEXT;
+        ALTER TABLE notes ADD COLUMN cloud_pending INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE notes ADD COLUMN cloud_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE notes ADD COLUMN upload_key TEXT;
+        ALTER TABLE notes ADD COLUMN upload_revision INTEGER;
+        ALTER TABLE cloud_state ADD COLUMN account_key TEXT;
+        CREATE UNIQUE INDEX notes_cloud_id ON notes(cloud_id) WHERE cloud_id IS NOT NULL;
+        CREATE TABLE preferences (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE note_conflicts (
+          copy_id TEXT NOT NULL PRIMARY KEY, remote_id TEXT NOT NULL, cloud_tag TEXT,
+          account_key TEXT, cloud_title TEXT, cloud_body TEXT, cloud_rich TEXT
+        );
+        UPDATE notes SET cloud_id = substr(id, 8) WHERE source = 1 AND id LIKE 'xiaomi:%';
+        PRAGMA user_version = 3;
       ''');
     });
   });
@@ -87,8 +108,12 @@ class NoteStore {
     switch (filter.collection) {
       case NoteCollection.pinned:
         conditions.add('pinned_at > 0');
-      case NoteCollection.local || NoteCollection.trash:
+      case NoteCollection.local:
         conditions.add('source = 0');
+      case NoteCollection.trash:
+        break;
+      case NoteCollection.conflicts:
+        conditions.add('id IN (SELECT copy_id FROM note_conflicts)');
       case NoteCollection.xiaomi:
         conditions.add('source = 1');
         if (filter.folderId != null) {
@@ -150,11 +175,16 @@ class NoteStore {
     String title,
     String body, {
     String? richText,
+    String? expectedCloudTag,
+    int? expectedCloudRevision,
   }) => _run((db) {
     final rows = db.select(
       '''
-      UPDATE notes SET title = ?, body = ?, preview = ?, modified_at = ?, rich_text = ?
-      WHERE id = ? AND source = 0 AND deleted_at = 0
+      UPDATE notes SET title = ?, body = ?, preview = ?, modified_at = ?, rich_text = ?,
+        cloud_revision = cloud_revision + 1,
+        cloud_pending = CASE WHEN source = 1 AND cloud_id IS NOT NULL THEN 1 ELSE cloud_pending END
+      WHERE id = ? AND deleted_at = 0 AND (source = 0 OR (cloud_format IN ('mdNote', 'note') AND omitted_content = 0
+        AND (cloud_tag IS ? OR cloud_revision = ?)))
       RETURNING *
     ''',
       [
@@ -164,8 +194,33 @@ class NoteStore {
         DateTime.now().millisecondsSinceEpoch,
         richText,
         id,
+        expectedCloudTag,
+        expectedCloudRevision,
       ],
     );
+    if (rows.isEmpty &&
+        (expectedCloudTag != null || expectedCloudRevision != null)) {
+      final copy = Note.local(
+        title: '$title（冲突副本）',
+        body: body,
+        richText: richText,
+      );
+      _insert(db, [copy]);
+      final remote = db.select(
+        'SELECT * FROM notes WHERE id = ? AND source = 1',
+        [id],
+      ).firstOrNull;
+      _recordConflict(
+        db,
+        copy.summary.id,
+        id,
+        remote?['cloud_tag'] as String?,
+        remote?['title'] as String?,
+        remote?['body'] as String?,
+        remote?['rich_text'] as String?,
+      );
+      return copy;
+    }
     if (rows.isEmpty) throw StateError('Local note is no longer editable');
     return _note(rows.first);
   });
@@ -189,11 +244,14 @@ class NoteStore {
   });
 
   Future<CloudLibrary> cloudLibrary() => _run((db) {
-    final state = db.select('SELECT imported_at FROM cloud_state WHERE id = 1');
+    final state = db.select(
+      'SELECT imported_at, account_key FROM cloud_state WHERE id = 1',
+    );
     final folders = db.select(
       'SELECT id, name FROM cloud_folders ORDER BY name, id',
     );
     return CloudLibrary(
+      connected: state.firstOrNull?['account_key'] != null,
       importedAt: state.isEmpty
           ? null
           : DateTime.fromMillisecondsSinceEpoch(
@@ -228,8 +286,61 @@ class NoteStore {
     });
   });
 
-  Future<void> clearCloud() =>
-      _run((db) => _transaction(db, () => _deleteCloud(db)));
+  Future<void> clearCloud() => _run(
+    (db) => _transaction(db, () {
+      db.execute(
+        '''UPDATE notes SET source = 0, cloud_id = NULL, cloud_tag = NULL,
+          cloud_format = NULL, cloud_extra = NULL, cloud_pending = 0, upload_key = NULL,
+          upload_revision = NULL, folder_id = NULL
+          WHERE source = 1 AND cloud_pending != 0''',
+      );
+      db.execute('DELETE FROM note_conflicts');
+      _deleteCloud(db);
+    }),
+  );
+
+  Future<NoteConflict?> conflictFor(String id) => _run((db) {
+    final row = db.select('SELECT * FROM note_conflicts WHERE copy_id = ?', [
+      id,
+    ]).firstOrNull;
+    if (row == null) return null;
+    return NoteConflict(
+      copyId: id,
+      remoteId: row['remote_id'] as String,
+      cloudTag: row['cloud_tag'] as String?,
+      cloudTitle: row['cloud_title'] as String?,
+      cloudBody: row['cloud_body'] as String?,
+      cloudRich: row['cloud_rich'] as String?,
+    );
+  });
+
+  Future<CloudCacheState> syncCache() => _run((db) {
+    final state = db.select('SELECT account_key FROM cloud_state WHERE id = 1');
+    final rows = db.select(
+      'SELECT cloud_id, cloud_tag FROM notes WHERE cloud_id IS NOT NULL AND cloud_tag IS NOT NULL',
+    );
+    return CloudCacheState(
+      state.isEmpty ? null : state.first['account_key'] as String?,
+      {
+        for (final row in rows)
+          row['cloud_id'] as String: row['cloud_tag'] as String,
+      },
+    );
+  });
+
+  Future<String?> preference(String key) => _run((db) {
+    final rows = db.select('SELECT value FROM preferences WHERE key = ?', [
+      key,
+    ]);
+    return rows.isEmpty ? null : rows.first['value'] as String;
+  });
+
+  Future<void> savePreference(String key, String value) => _run(
+    (db) => db.execute(
+      'INSERT INTO preferences (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [key, value],
+    ),
+  );
 
   Future<T> _run<T>(T Function(Database db) operation) {
     final dbPath = path;
@@ -277,6 +388,17 @@ Note _note(Row row) => Note(
   summary: _summary(row),
   body: row['body'] as String,
   richText: row['rich_text'] as String?,
+  cloud: row['source'] == 1
+      ? CloudLink(
+          id: row['cloud_id'] as String?,
+          tag: row['cloud_tag'] as String?,
+          format: row['cloud_format'] as String?,
+          extraInfo: row['cloud_extra'] as String?,
+          pending: CloudPending.values[row['cloud_pending'] as int],
+          revision: row['cloud_revision'] as int,
+          uploadKey: row['upload_key'] as String?,
+        )
+      : null,
   hasOmittedContent: row['omitted_content'] == 1,
 );
 
@@ -284,8 +406,9 @@ void _insert(Database db, List<Note> notes) {
   final statement = db.prepare('''
     INSERT INTO notes (
       id, source, title, body, preview, created_at, modified_at,
-      folder_id, pinned_at, deleted_at, omitted_content, rich_text
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      folder_id, pinned_at, deleted_at, omitted_content, rich_text,
+      cloud_id, cloud_tag, cloud_format, cloud_extra, upload_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ''');
   try {
     for (final note in notes) {
@@ -303,6 +426,11 @@ void _insert(Database db, List<Note> notes) {
         summary.deletedAt,
         note.hasOmittedContent ? 1 : 0,
         note.richText,
+        note.cloud?.id,
+        note.cloud?.tag,
+        note.cloud?.format,
+        note.cloud?.extraInfo,
+        note.cloud?.uploadKey,
       ]);
     }
   } finally {

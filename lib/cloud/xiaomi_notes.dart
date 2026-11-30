@@ -30,11 +30,15 @@ class CloudSnapshot {
     required this.notes,
     required this.folders,
     required this.skipped,
+    this.ids = const {},
+    this.encrypted = false,
   });
 
   final List<Note> notes;
   final List<NoteFolder> folders;
   final int skipped;
+  final Set<String> ids;
+  final bool encrypted;
 }
 
 /// Translates the cloud website's read responses into local notes.
@@ -46,6 +50,7 @@ class XiaomiNotes {
   Future<CloudSnapshot> fetch({
     required bool Function() cancelled,
     required void Function(CloudImportProgress progress) onProgress,
+    Map<String, String> cachedTags = const {},
   }) async {
     final entries = <String, Map<String, Object?>>{};
     final folders = <String, NoteFolder>{};
@@ -93,12 +98,17 @@ class XiaomiNotes {
     final visible = entries.values.where((entry) => !_removed(entry)).toList();
     final readable = visible.where(_readable).toList();
     var skipped = visible.length - readable.length;
+    final ids = readable.map((entry) => _id(entry['id'])).toSet();
+    final changed = readable.where((entry) {
+      final tag = _scalar(entry['tag']);
+      return tag == null || cachedTags[_id(entry['id'])] != tag;
+    }).toList();
     final notes = <Note>[];
     const batchSize = 4;
-    onProgress(CloudImportProgress(total: readable.length));
-    for (var start = 0; start < readable.length; start += batchSize) {
+    onProgress(CloudImportProgress(total: changed.length));
+    for (var start = 0; start < changed.length; start += batchSize) {
       checkCancelled();
-      final batch = readable.skip(start).take(batchSize).toList();
+      final batch = changed.skip(start).take(batchSize).toList();
       final results = await Future.wait(
         batch.map((entry) async {
           final id = _id(entry['id']);
@@ -110,8 +120,11 @@ class XiaomiNotes {
       final converted = await _convertBatch(results);
       notes.addAll(converted.whereType<Note>());
       skipped += converted.where((note) => note == null).length;
+      for (var i = 0; i < converted.length; i++) {
+        if (converted[i] == null) ids.remove(_id(batch[i]['id']));
+      }
       onProgress(
-        CloudImportProgress(read: start + batch.length, total: readable.length),
+        CloudImportProgress(read: start + batch.length, total: changed.length),
       );
     }
     checkCancelled();
@@ -119,6 +132,8 @@ class XiaomiNotes {
       notes: notes,
       folders: folders.values.toList(),
       skipped: skipped,
+      ids: ids,
+      encrypted: visible.any(_encrypted),
     );
   }
 }
@@ -185,11 +200,13 @@ bool _readable(Map<String, Object?> entry) =>
     _noteTypes.contains(entry['type']) &&
     _scalar(entry['folderId']) != '2' &&
     entry['isPrivate'] != true &&
-    switch (entry['encryptInfo']) {
-      null || false || '' => true,
-      Map(isEmpty: final empty) => empty,
-      _ => false,
-    };
+    !_encrypted(entry);
+
+bool _encrypted(Map<String, Object?> entry) => switch (entry['encryptInfo']) {
+  null || false || '' => false,
+  Map(isEmpty: final empty) => !empty,
+  _ => true,
+};
 
 Map<String, Object?> _optionalObject(Object? value) {
   if (value is String && value.isNotEmpty) {
@@ -217,7 +234,7 @@ Note? _convert(({Map<String, Object?> summary, String response}) result) {
   final sourceText = isSpecial
       ? _text(extra['mind_content_plain_text'] ?? fields['snippet'])
       : _text(fields['content'] ?? fields['snippet']);
-  final converted = _convertText(sourceText, markdown: type == 'mdNote');
+  final converted = readNoteMarkup(sourceText, markdown: type == 'mdNote');
   final body = converted.text;
   final firstLine = body.split('\n').first.trim();
   final title = [_text(extra['title']), _text(fields['subject']), firstLine]
@@ -226,6 +243,12 @@ Note? _convert(({Map<String, Object?> summary, String response}) result) {
   final folderId = _scalar(fields['folderId']);
   final createdAt = _timestamp(fields['createDate']);
   final modifiedAt = _timestamp(fields['modifyDate']);
+  final tag = _scalar(fields['tag']);
+  final omitted =
+      isSpecial ||
+      converted.hasMedia ||
+      _nonemptyList(extra['attachments']) ||
+      _nonemptyList(settings['data']);
   return Note(
     summary: NoteSummary(
       id: 'xiaomi:$id',
@@ -239,11 +262,22 @@ Note? _convert(({Map<String, Object?> summary, String response}) result) {
     ),
     body: body,
     richText: converted.richText,
-    hasOmittedContent:
-        isSpecial ||
-        converted.hasMedia ||
-        _nonemptyList(extra['attachments']) ||
-        _nonemptyList(settings['data']),
+    hasOmittedContent: omitted,
+    cloud: CloudLink(
+      id: id,
+      tag: tag,
+      format:
+          !omitted &&
+              tag != null &&
+              (type == 'mdNote' ||
+                  (type == 'note' && _simpleLegacy(sourceText)))
+          ? type as String
+          : null,
+      extraInfo: extra.isEmpty ? null : jsonEncode(extra),
+      uploadKey: extra['minote_client_id'] is String
+          ? extra['minote_client_id'] as String
+          : null,
+    ),
   );
 }
 
@@ -254,7 +288,24 @@ final _markup = RegExp(
   caseSensitive: false,
 );
 
-NoteText _convertText(String input, {required bool markdown}) {
+bool _simpleLegacy(String source) =>
+    RegExp(r'</?([a-zA-Z][a-zA-Z0-9-]*)(?:[\s/>])')
+        .allMatches(source)
+        .every(
+          (tag) => const {
+            'new-format',
+            'text',
+            'input',
+            'b',
+            'i',
+            'u',
+            'del',
+            'delete',
+            'br',
+          }.contains(tag.group(1)?.toLowerCase()),
+        );
+
+NoteText readNoteMarkup(String input, {bool markdown = false}) {
   final normalized = input.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   if (!_markup.hasMatch(normalized)) {
     if (markdown || hasMarkdownTasks(normalized)) {

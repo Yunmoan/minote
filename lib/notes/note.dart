@@ -2,7 +2,26 @@ import 'dart:math';
 
 enum NoteSource { local, xiaomi }
 
-enum NoteCollection { all, pinned, local, xiaomi, trash }
+enum CloudPending { clean, edit, create, confirmCreate, trash }
+
+class CloudLink {
+  const CloudLink({
+    this.id,
+    this.tag,
+    this.format,
+    this.extraInfo,
+    this.pending = CloudPending.clean,
+    this.revision = 0,
+    this.uploadKey,
+  });
+
+  final String? id, tag, format, extraInfo, uploadKey;
+  final CloudPending pending;
+  final int revision;
+  bool get writable => format == 'mdNote' || format == 'note';
+}
+
+enum NoteCollection { all, pinned, local, xiaomi, trash, conflicts }
 
 class NoteFilter {
   const NoteFilter(this.collection, {this.folderId});
@@ -61,6 +80,7 @@ class Note {
     required this.summary,
     required this.body,
     this.richText,
+    this.cloud,
     this.hasOmittedContent = false,
   });
 
@@ -88,7 +108,12 @@ class Note {
   final NoteSummary summary;
   final String body;
   final String? richText;
+  final CloudLink? cloud;
   final bool hasOmittedContent;
+
+  bool get editable =>
+      !summary.isDeleted &&
+      (summary.isLocal || (cloud?.writable == true && !hasOmittedContent));
 }
 
 class NotesPage {
@@ -99,10 +124,15 @@ class NotesPage {
 }
 
 class CloudLibrary {
-  const CloudLibrary({required this.folders, this.importedAt});
+  const CloudLibrary({
+    required this.folders,
+    this.importedAt,
+    this.connected = false,
+  });
 
   final List<NoteFolder> folders;
   final DateTime? importedAt;
+  final bool connected;
 }
 
 String notePreview(String body) =>
