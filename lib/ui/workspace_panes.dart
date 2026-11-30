@@ -1,8 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:forui/forui.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../notes/note.dart';
+import 'desktop_caption.dart';
 import 'rich_note_editor.dart';
 
 class NotebookToolbar extends StatelessWidget {
@@ -22,14 +26,20 @@ class NotebookToolbar extends StatelessWidget {
     required this.onSettings,
     required this.syncing,
     required this.connected,
+    this.customTitleBar = false,
+    this.todoMode = false,
+    required this.onSwitchSurface,
   });
 
   final bool labels, changing, hasCloudCache, syncing, connected;
+  final bool customTitleBar;
+  final bool todoMode;
   final TextEditingController search;
   final FocusNode searchFocus;
   final String searchShortcut;
   final ValueChanged<String> onSearch;
   final VoidCallback onNew, onCloud, onImportText, onClearCache, onSettings;
+  final VoidCallback onSwitchSurface;
 
   @override
   Widget build(BuildContext context) {
@@ -40,45 +50,67 @@ class NotebookToolbar extends StatelessWidget {
         : connected
         ? '同步小米云'
         : '连接小米云';
+    final macControls = customTitleBar && Platform.isMacOS;
+    final create = todoMode ? '新建待办' : '新建笔记';
+    final searchHint = todoMode
+        ? '搜索待办'
+        : labels
+        ? '搜索标题和正文'
+        : '搜索笔记';
+    Widget dragArea(Widget child) =>
+        customTitleBar ? DragToMoveArea(child: child) : child;
     return SizedBox(
-      height: 61,
+      height: customTitleBar ? 55 : 61,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: labels ? 18 : 10),
+        padding: EdgeInsets.only(
+          left: macControls ? 78 : (labels ? 18 : 10),
+          right: customTitleBar && !macControls ? 5 : (labels ? 18 : 10),
+        ),
         child: Row(
           children: [
-            Container(
-              width: 29,
-              height: 29,
-              decoration: BoxDecoration(
-                color: colors.primary,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                Icons.sticky_note_2_outlined,
-                color: colors.onPrimary,
-                size: 19,
+            dragArea(
+              SizedBox(
+                height: double.infinity,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 29,
+                      height: 29,
+                      decoration: BoxDecoration(
+                        color: colors.primary,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        Icons.sticky_note_2_outlined,
+                        color: colors.onPrimary,
+                        size: 19,
+                      ),
+                    ),
+                    if (labels) ...[
+                      const SizedBox(width: 9),
+                      Text(
+                        'MiNote',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                    SizedBox(width: labels ? 18 : 5),
+                  ],
+                ),
               ),
             ),
             if (labels) ...[
-              const SizedBox(width: 9),
-              Text(
-                'MiNote',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(width: 18),
               FButton(
                 size: FButtonSizeVariant.sm,
                 mainAxisSize: MainAxisSize.min,
                 prefix: const Icon(Icons.add, size: 17),
                 onPress: changing ? null : onNew,
-                child: const Text('新建笔记'),
+                child: Text(create),
               ),
             ] else ...[
-              const SizedBox(width: 5),
               Tooltip(
-                message: '新建笔记',
+                message: create,
                 child: FButton.icon(
                   size: FButtonSizeVariant.sm,
                   variant: FButtonVariant.ghost,
@@ -89,24 +121,49 @@ class NotebookToolbar extends StatelessWidget {
             ],
             const SizedBox(width: 10),
             Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Tooltip(
-                    message: '搜索笔记 · $searchShortcut',
-                    child: FTextField(
-                      size: FTextFieldSizeVariant.sm,
-                      control: FTextFieldControl.managed(
-                        controller: search,
-                        onChange: (value) => onSearch(value.text),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (customTitleBar) dragArea(const SizedBox.expand()),
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 395),
+                      child: Tooltip(
+                        message: '$searchHint · $searchShortcut',
+                        child: FTextField(
+                          size: FTextFieldSizeVariant.sm,
+                          control: FTextFieldControl.managed(
+                            controller: search,
+                            onChange: (value) => onSearch(value.text),
+                          ),
+                          focusNode: searchFocus,
+                          hint: searchHint,
+                          prefixBuilder: (_, _, _) =>
+                              const Icon(Icons.search_rounded, size: 17),
+                          suffixBuilder: (_, _, _) => ValueListenableBuilder(
+                            valueListenable: search,
+                            builder: (context, value, _) => value.text.isEmpty
+                                ? const SizedBox.shrink()
+                                : IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 24,
+                                      height: 24,
+                                    ),
+                                    iconSize: 15,
+                                    tooltip: '清除搜索',
+                                    onPressed: () {
+                                      search.clear();
+                                      onSearch('');
+                                    },
+                                    icon: const Icon(Icons.close_rounded),
+                                  ),
+                          ),
+                        ),
                       ),
-                      focusNode: searchFocus,
-                      hint: labels ? '搜索标题和正文' : '搜索笔记',
-                      prefixBuilder: (_, _, _) =>
-                          const Icon(Icons.search_rounded, size: 17),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
             const SizedBox(width: 10),
@@ -145,8 +202,13 @@ class NotebookToolbar extends StatelessWidget {
               onSelected: (action) => switch (action) {
                 _WorkspaceAction.importText => onImportText(),
                 _WorkspaceAction.clearCache => onClearCache(),
+                _WorkspaceAction.switchSurface => onSwitchSurface(),
               },
               itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: _WorkspaceAction.switchSurface,
+                  child: Text(todoMode ? '返回笔记库' : '打开待办'),
+                ),
                 const PopupMenuItem(
                   value: _WorkspaceAction.importText,
                   child: Text('导入并预览文件…'),
@@ -158,6 +220,10 @@ class NotebookToolbar extends StatelessWidget {
                 ),
               ],
             ),
+            if (customTitleBar && !macControls) ...[
+              dragArea(const SizedBox(width: 22, height: double.infinity)),
+              const DesktopCaption(),
+            ],
           ],
         ),
       ),
@@ -165,7 +231,7 @@ class NotebookToolbar extends StatelessWidget {
   }
 }
 
-enum _WorkspaceAction { importText, clearCache }
+enum _WorkspaceAction { importText, clearCache, switchSurface }
 
 const _collections = <(NoteCollection, String, IconData)>[
   (NoteCollection.all, '全部笔记', Icons.notes_outlined),
@@ -190,12 +256,16 @@ class NotebookSidebar extends StatelessWidget {
     required this.cloud,
     this.syncStatus,
     required this.onSelect,
+    required this.onTodo,
+    this.todoCompleted,
   });
 
   final NoteFilter filter;
   final CloudLibrary cloud;
   final String? syncStatus;
   final ValueChanged<NoteFilter> onSelect;
+  final ValueChanged<bool> onTodo;
+  final bool? todoCompleted;
 
   @override
   Widget build(BuildContext context) {
@@ -214,7 +284,9 @@ class NotebookSidebar extends StatelessWidget {
                   _NavRow(
                     label: label,
                     icon: icon,
-                    selected: filter == NoteFilter(collection),
+                    selected:
+                        todoCompleted == null &&
+                        filter == NoteFilter(collection),
                     onTap: () => onSelect(NoteFilter(collection)),
                   ),
                 const SizedBox(height: 26),
@@ -222,7 +294,9 @@ class NotebookSidebar extends StatelessWidget {
                 _NavRow(
                   label: '云端笔记',
                   icon: Icons.cloud_outlined,
-                  selected: filter == const NoteFilter(NoteCollection.xiaomi),
+                  selected:
+                      todoCompleted == null &&
+                      filter == const NoteFilter(NoteCollection.xiaomi),
                   onTap: () =>
                       onSelect(const NoteFilter(NoteCollection.xiaomi)),
                 ),
@@ -231,11 +305,26 @@ class NotebookSidebar extends StatelessWidget {
                     label: folder.name,
                     icon: Icons.folder_outlined,
                     indent: 11,
-                    selected: filter.folderId == folder.id,
+                    selected:
+                        todoCompleted == null && filter.folderId == folder.id,
                     onTap: () => onSelect(
                       NoteFilter(NoteCollection.xiaomi, folderId: folder.id),
                     ),
                   ),
+                const SizedBox(height: 20),
+                const _SidebarHeading('待办'),
+                _NavRow(
+                  label: '未完成',
+                  icon: Icons.check_box_outline_blank_rounded,
+                  selected: todoCompleted == false,
+                  onTap: () => onTodo(false),
+                ),
+                _NavRow(
+                  label: '已完成',
+                  icon: Icons.check_box_outlined,
+                  selected: todoCompleted == true,
+                  onTap: () => onTodo(true),
+                ),
               ],
             ),
           ),
@@ -581,11 +670,13 @@ class NoteEditorPane extends StatelessWidget {
     required this.note,
     required this.folders,
     required this.title,
+    required this.titleFocus,
     required this.body,
     required this.bodyFocus,
     required this.bodyScroll,
     required this.changing,
     required this.dirty,
+    required this.newDraft,
     required this.saveError,
     required this.onPin,
     required this.onTrash,
@@ -601,10 +692,11 @@ class NoteEditorPane extends StatelessWidget {
   final Note? note;
   final List<NoteFolder> folders;
   final TextEditingController title;
+  final FocusNode titleFocus;
   final quill.QuillController body;
   final FocusNode bodyFocus;
   final ScrollController bodyScroll;
-  final bool changing, dirty, saveError;
+  final bool changing, dirty, saveError, newDraft;
   final VoidCallback onPin, onTrash, onCopy, onExport, onSave, onPreview;
   final VoidCallback? onPublish, onConflict;
   final VoidCallback? onBack;
@@ -629,8 +721,8 @@ class NoteEditorPane extends StatelessWidget {
       saveError,
       dirty,
     )) {
-      (false, _, _, true) => '正在保存…',
       (false, _, true, _) => '保存失败 · 点击重试',
+      (false, _, _, true) => '正在保存…',
       (false, _, _, _) => switch (note.cloud?.pending) {
         CloudPending.edit || CloudPending.create => '已保存 · 等待同步',
         CloudPending.confirmCreate => '等待云端确认',
@@ -640,6 +732,7 @@ class NoteEditorPane extends StatelessWidget {
       (_, true, _, _) => '等待恢复',
       (_, _, true, _) => '保存失败 · 点击重试',
       (_, _, _, true) => '正在保存…',
+      _ when newDraft => '输入后自动保存',
       _ => '已保存到本机',
     };
     return LayoutBuilder(
@@ -676,7 +769,7 @@ class NoteEditorPane extends StatelessWidget {
                         style: theme.textTheme.bodySmall,
                       ),
                     ),
-                    if (editable && summary.isLocal)
+                    if (editable && summary.isLocal && !newDraft)
                       IconButton(
                         onPressed: changing ? null : onPin,
                         tooltip: summary.isPinned ? '取消置顶' : '置顶',
@@ -774,7 +867,7 @@ class NoteEditorPane extends StatelessWidget {
             Expanded(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 920),
+                  constraints: const BoxConstraints(maxWidth: 880),
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(margin, 26, margin, 10),
                     child: Column(
@@ -782,12 +875,10 @@ class NoteEditorPane extends StatelessWidget {
                       children: [
                         TextField(
                           controller: title,
+                          focusNode: titleFocus,
                           readOnly: !editable || changing,
                           onSubmitted: (_) => bodyFocus.requestFocus(),
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -.5,
-                          ),
+                          style: noteTitleStyle(context),
                           decoration: const InputDecoration(
                             border: InputBorder.none,
                             isCollapsed: true,

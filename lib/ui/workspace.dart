@@ -7,8 +7,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
-import 'package:markdown_quill/markdown_quill.dart';
 import 'package:path/path.dart' as p;
+import 'package:window_manager/window_manager.dart';
 
 import '../cloud/xiaomi_notes.dart';
 import '../cloud/cloud_sync.dart';
@@ -20,6 +20,8 @@ import 'cloud_import_dialog.dart';
 import 'conflict_dialog.dart';
 import 'format_preview.dart';
 import 'notebook_preferences.dart';
+import 'rich_note_editor.dart' show noteEmbedBuilders;
+import 'todo_pane.dart';
 import 'workspace_panes.dart';
 
 class Workspace extends StatefulWidget {
@@ -29,12 +31,14 @@ class Workspace extends StatefulWidget {
     required this.profileDirectory,
     this.preferences = const NotebookPreferences(),
     this.onPreferencesChanged,
+    this.customTitleBar = false,
   });
 
   final NoteStore store;
   final String profileDirectory;
   final NotebookPreferences preferences;
   final Future<void> Function(NotebookPreferences)? onPreferencesChanged;
+  final bool customTitleBar;
 
   @override
   State<Workspace> createState() => _WorkspaceState();
@@ -63,14 +67,18 @@ quill.Document _readDocument(Note? note) {
 
 typedef _Draft = ({String id, int revision});
 
-class _WorkspaceState extends State<Workspace> {
+const _editorSaveInterval = Duration(seconds: 3);
+
+class _WorkspaceState extends State<Workspace> with WindowListener {
   final _search = TextEditingController();
   final _title = TextEditingController();
   final _body = quill.QuillController.basic();
   final _searchFocus = FocusNode();
+  final _titleFocus = FocusNode();
   final _bodyFocus = FocusNode();
   final _bodyScroll = ScrollController();
   final _listScroll = ScrollController();
+  final _todoPane = GlobalKey<TodoPaneState>();
   late final AppLifecycleListener _lifecycle;
   NoteFilter _filter = const NoteFilter(NoteCollection.all);
   CloudLibrary _cloud = const CloudLibrary(folders: []);
@@ -78,17 +86,23 @@ class _WorkspaceState extends State<Workspace> {
   Note? _active;
   NoteConflict? _activeConflict;
   _Draft? _draft;
+  String? _newDraftId;
+  bool _newDraftInCloud = false;
   StreamSubscription<quill.DocChange>? _bodyChanges;
   int _revision = 0;
   String _committedTitle = '';
   bool _settingEditor = false;
   Future<bool>? _saving;
   Timer? _editDelay;
+  Timer? _blurSaveDelay;
   Timer? _searchDelay;
   Timer? _autoSyncTimer;
+  DateTime? _scheduledSync;
+  bool _syncAgain = false;
   XiaomiWebSession? _backgroundSession;
   bool _connected = false;
   bool _syncing = false;
+  bool _connecting = false;
   bool _needsLogin = false;
   String? _syncStatus;
   String _lastSearch = '';
@@ -99,6 +113,10 @@ class _WorkspaceState extends State<Workspace> {
   bool _saveError = false;
   bool _changing = false;
   bool _showEditor = false;
+  bool _closing = false;
+  bool? _todoCompleted;
+  int _todoRevision = 0;
+  String? _todoSyncError;
 
   NoteStore get _store => widget.store;
 
@@ -106,8 +124,14 @@ class _WorkspaceState extends State<Workspace> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+    if (widget.customTitleBar) {
+      windowManager.addListener(this);
+      unawaited(windowManager.setPreventClose(true));
+    }
     _listScroll.addListener(_loadMoreOnScroll);
     _title.addListener(_titleChanged);
+    _titleFocus.addListener(_editorFocusChanged);
+    _bodyFocus.addListener(_editorFocusChanged);
     unawaited(_refreshList());
     unawaited(_refreshCloud());
   }
@@ -116,11 +140,12 @@ class _WorkspaceState extends State<Workspace> {
     try {
       final cloud = await _store.cloudLibrary();
       if (mounted) {
+        final justConnected = !_connected && cloud.connected && !_syncing;
         setState(() {
           _cloud = cloud;
           _connected = cloud.connected;
         });
-        _scheduleSync();
+        _scheduleSync(justConnected ? const Duration(seconds: 1) : null);
       }
     } catch (_) {
       if (mounted) _notice('无法读取小米云缓存信息。');
@@ -168,6 +193,10 @@ class _WorkspaceState extends State<Workspace> {
   void _changeSearch(String value) {
     if (value == _lastSearch) return;
     _lastSearch = value;
+    if (_todoCompleted != null) {
+      setState(() {});
+      return;
+    }
     _searchDelay?.cancel();
     _listRequest++;
     setState(() {
@@ -205,15 +234,21 @@ class _WorkspaceState extends State<Workspace> {
     _draft = (id: active.summary.id, revision: ++_revision);
     _saveError = false;
     if (showSaving) setState(() {});
-    _editDelay?.cancel();
-    _editDelay = Timer(
-      const Duration(milliseconds: 320),
+    _editDelay ??= Timer(_editorSaveInterval, () => unawaited(_flush()));
+  }
+
+  void _editorFocusChanged() {
+    _blurSaveDelay?.cancel();
+    if (_titleFocus.hasFocus || _bodyFocus.hasFocus) return;
+    _blurSaveDelay = Timer(
+      const Duration(milliseconds: 60),
       () => unawaited(_flush()),
     );
   }
 
   Future<bool> _flush() {
     _editDelay?.cancel();
+    _editDelay = null;
     if (_saving case final task?) return task;
     if (_draft == null) return Future.value(true);
     return _saving = _writeDrafts().whenComplete(() => _saving = null);
@@ -224,14 +259,32 @@ class _WorkspaceState extends State<Workspace> {
       final draft = _draft!;
       try {
         final document = _body.document;
-        final saved = await _store.saveLocal(
-          draft.id,
-          _committedTitle,
-          document.toPlainText().replaceFirst(RegExp(r'\n$'), ''),
-          richText: jsonEncode(document.toDelta().toJson()),
-          expectedCloudTag: _active?.cloud?.tag,
-          expectedCloudRevision: _active?.cloud?.revision,
-        );
+        final body = document
+            .toPlainText(noteEmbedBuilders)
+            .replaceFirst(RegExp(r'\n$'), '');
+        final rich = jsonEncode(document.toDelta().toJson());
+        final isNew = draft.id == _newDraftId;
+        if (isNew && _committedTitle.trim().isEmpty && body.trim().isEmpty) {
+          if (mounted) setState(() => _draft = null);
+          break;
+        }
+        final saved = isNew
+            ? await _store.createLocal(
+                draftId: draft.id,
+                title: _committedTitle,
+                body: body,
+                richText: rich,
+                sync: _connected && _newDraftInCloud,
+              )
+            : await _store.saveLocal(
+                draft.id,
+                _committedTitle,
+                body,
+                richText: rich,
+                expectedCloudTag: _active?.cloud?.tag,
+                expectedCloudRevision: _active?.cloud?.revision,
+              );
+        if (isNew) _newDraftId = null;
         if (_draft == draft) _draft = null;
         if (mounted) {
           setState(() {
@@ -245,7 +298,7 @@ class _WorkspaceState extends State<Workspace> {
             _notice('云端已有更新。本机修改保存在冲突副本。');
             unawaited(_loadConflict(saved.summary.id));
           }
-          if (saved.cloud != null) _scheduleSync(const Duration(seconds: 6));
+          if (saved.cloud != null) _scheduleSync(Duration.zero);
         }
       } catch (_) {
         if (mounted) setState(() => _saveError = true);
@@ -261,6 +314,27 @@ class _WorkspaceState extends State<Workspace> {
     return AppExitResponse.exit;
   }
 
+  @override
+  void onWindowClose() => unawaited(_closeWindow());
+
+  @override
+  void onWindowBlur() => unawaited(_flush());
+
+  Future<void> _closeWindow() async {
+    if (_closing) return;
+    _closing = true;
+    try {
+      if (!await _flush()) {
+        if (mounted) _notice('保存失败。请重试后再关闭窗口。');
+        return;
+      }
+      await windowManager.setPreventClose(false);
+      await windowManager.close();
+    } finally {
+      _closing = false;
+    }
+  }
+
   Future<void> _change(Future<void> Function() operation) async {
     if (_changing) return;
     setState(() => _changing = true);
@@ -274,6 +348,7 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   void _setActive(Note? note) {
+    if (_newDraftId != note?.summary.id) _newDraftId = null;
     _settingEditor = true;
     _committedTitle = note?.summary.title ?? '';
     _title.text = _committedTitle;
@@ -330,12 +405,30 @@ class _WorkspaceState extends State<Workspace> {
   });
 
   Future<void> _selectFilter(NoteFilter filter) => _change(() async {
-    if (_filter == filter) return;
+    if (_filter == filter && _todoCompleted == null) return;
     _resetSearch();
+    _todoCompleted = null;
     _filter = filter;
     _setActive(null);
     await _refreshList();
   });
+
+  Future<void> _selectTodo(bool completed) => _change(() async {
+    if (_todoCompleted == completed) return;
+    if (_todoCompleted == null) {
+      _resetSearch();
+      _setActive(null);
+    }
+    setState(() => _todoCompleted = completed);
+  });
+
+  void _newItem() {
+    if (_todoCompleted == null) {
+      unawaited(_newNote());
+    } else {
+      unawaited(_todoPane.currentState?.create());
+    }
+  }
 
   Future<void> _selectNote(String id) => _change(() async {
     if (_active?.summary.id == id) {
@@ -346,9 +439,20 @@ class _WorkspaceState extends State<Workspace> {
     if (mounted) _setActive(note);
   });
 
-  Future<void> _newNote() => _change(
-    () => _createNote(sync: _connected && widget.preferences.newNotesInCloud),
-  );
+  Future<void> _newNote() => _change(() async {
+    final note = Note.local();
+    _newDraftId = note.summary.id;
+    _newDraftInCloud = _connected && widget.preferences.newNotesInCloud;
+    _resetSearch();
+    if (_filter.collection != NoteCollection.all) {
+      _filter = NoteFilter(
+        _newDraftInCloud ? NoteCollection.xiaomi : NoteCollection.local,
+      );
+    }
+    _setActive(note);
+    _focusNewNote(note.summary.id);
+    await _refreshList();
+  });
 
   Future<void> _createNote({
     String title = '',
@@ -356,27 +460,30 @@ class _WorkspaceState extends State<Workspace> {
     String? richText,
     bool sync = false,
   }) async {
-    var note = await _store.createLocal(
+    final note = await _store.createLocal(
       title: title,
       body: body,
       richText: richText,
+      sync: sync,
     );
-    if (sync) {
-      note = await _store.queueUpload(note.summary.id);
-      _scheduleSync(const Duration(seconds: 6));
-    }
+    if (sync && mounted) _scheduleSync(Duration.zero);
     if (!mounted) return;
+    _todoCompleted = null;
     _resetSearch();
     if (_filter.collection != NoteCollection.all) {
       _filter = NoteFilter(sync ? NoteCollection.xiaomi : NoteCollection.local);
     }
     _setActive(note);
+    _focusNewNote(note.summary.id);
+    await _refreshList();
+  }
+
+  void _focusNewNote(String id) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _active?.summary.id == note.summary.id) {
+      if (mounted && _active?.summary.id == id) {
         _bodyFocus.requestFocus();
       }
     });
-    await _refreshList();
   }
 
   Future<void> _pin() => _change(() async {
@@ -392,6 +499,10 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> _trash() => _change(() async {
     final note = _active!.summary;
+    if (_newDraftId == note.id) {
+      _setActive(null);
+      return;
+    }
     if (!note.isLocal) {
       if (_active!.cloud?.id == null) {
         _notice('这条笔记正在等待云端确认。');
@@ -444,7 +555,7 @@ class _WorkspaceState extends State<Workspace> {
     );
     final location = await getSaveLocation(suggestedName: 'MiNote $stem.md');
     if (location == null) return;
-    final contents = DeltaToMarkdown().convert(_body.document.toDelta());
+    final contents = writeMarkdown(_body.document);
     final markdown = '# $title\n\n$contents\n';
     await File(location.path).writeAsString(markdown, flush: true);
     if (mounted) _notice('Markdown 已导出。');
@@ -495,11 +606,14 @@ class _WorkspaceState extends State<Workspace> {
   Future<void> _previewNote() => _change(() async {
     final note = _active!;
     final formatted = jsonEncode(_body.document.toDelta().toJson());
-    final markdown = DeltaToMarkdown().convert(_body.document.toDelta());
+    final markdown = writeMarkdown(_body.document);
     await showDialog<void>(
       context: context,
       builder: (context) => FormatPreview(
         title: note.summary.displayTitle,
+        modifiedAt: note.summary.modifiedAt > 0
+            ? DateTime.fromMillisecondsSinceEpoch(note.summary.modifiedAt)
+            : null,
         original: markdown,
         parsed: (
           text: note.body,
@@ -523,18 +637,31 @@ class _WorkspaceState extends State<Workspace> {
   });
 
   void _scheduleSync([Duration? delay]) {
+    if (!_connected || _needsLogin || !widget.preferences.autoSync) {
+      _autoSyncTimer?.cancel();
+      _scheduledSync = null;
+      return;
+    }
+    final wait = delay ?? Duration(minutes: widget.preferences.syncMinutes);
+    final due = DateTime.now().add(wait);
+    final scheduled = _scheduledSync;
+    if (scheduled != null && !due.isBefore(scheduled)) return;
     _autoSyncTimer?.cancel();
-    if (!_connected || _needsLogin || !widget.preferences.autoSync) return;
-    _autoSyncTimer = Timer(
-      delay ?? Duration(minutes: widget.preferences.syncMinutes),
-      () => unawaited(_syncInBackground()),
-    );
+    _scheduledSync = due;
+    _autoSyncTimer = Timer(wait, () {
+      _scheduledSync = null;
+      unawaited(_syncInBackground());
+    });
   }
 
   Future<void> _syncInBackground({bool manual = false}) async {
-    if (!mounted || _syncing) return;
-    if (_changing) {
-      _scheduleSync(const Duration(seconds: 10));
+    if (!mounted) return;
+    if (_syncing) {
+      _syncAgain = true;
+      return;
+    }
+    if (_connecting) {
+      _scheduleSync(const Duration(seconds: 5));
       return;
     }
     setState(() {
@@ -591,7 +718,8 @@ class _WorkspaceState extends State<Workspace> {
       _backgroundSession = null;
       if (mounted) {
         setState(() => _syncing = false);
-        _scheduleSync();
+        _scheduleSync(_syncAgain ? Duration.zero : null);
+        _syncAgain = false;
       }
     }
     if (reconnect && mounted) await _connectCloud();
@@ -603,14 +731,20 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> _connectCloud() => _change(() async {
     if (_syncing) return;
-    final report = await showDialog<CloudSyncReport>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => CloudImportDialog(
-        store: _store,
-        profileDirectory: widget.profileDirectory,
-      ),
-    );
+    CloudSyncReport? report;
+    _connecting = true;
+    try {
+      report = await showDialog<CloudSyncReport>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => CloudImportDialog(
+          store: _store,
+          profileDirectory: widget.profileDirectory,
+        ),
+      );
+    } finally {
+      _connecting = false;
+    }
     if (!mounted || report == null) return;
     _resetSearch();
     _filter = const NoteFilter(NoteCollection.xiaomi);
@@ -644,16 +778,25 @@ class _WorkspaceState extends State<Workspace> {
         : report.pending > 0
         ? ' · ${report.pending} 条待确认'
         : '';
-    setState(
-      () => _syncStatus = report.encrypted
+    setState(() {
+      _todoRevision++;
+      _todoSyncError = report.todoError;
+      _syncStatus = report.encrypted
           ? '加密笔记库 · 只读同步'
+          : report.todoError != null
+          ? '待办同步待重试'
+          : (report.todos?.conflicts ?? 0) > 0
+          ? '待办有同步冲突'
           : report.conflicts > 0 || report.pending > 0
           ? '同步完成$suffix'
-          : null,
-    );
+          : null;
+    });
     if (manual || report.conflicts > 0) {
+      final todoStatus = (report.todos?.uploaded ?? 0) > 0
+          ? ' · 待办写回 ${report.todos!.uploaded}'
+          : '';
       _notice(
-        '云端 ${report.available} 条 · 拉取 ${report.downloaded} · 写回 ${report.uploaded}$suffix',
+        '笔记拉取 ${report.downloaded} · 写回 ${report.uploaded}$todoStatus$suffix',
       );
     }
   }
@@ -690,7 +833,7 @@ class _WorkspaceState extends State<Workspace> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('断开小米云？'),
-        content: const Text('云端缓存会从此设备移除，待同步的修改会保留为本机笔记。'),
+        content: const Text('云端缓存会从此设备移除。待同步的笔记和待办会保存在本机。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -704,8 +847,16 @@ class _WorkspaceState extends State<Workspace> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    if (_syncing) {
+      _notice('请等这次同步结束再断开。');
+      return;
+    }
     await _store.clearCloud();
     if (!mounted) return;
+    setState(() {
+      _todoRevision++;
+      _todoSyncError = null;
+    });
     if (_active?.summary.source == NoteSource.xiaomi) _setActive(null);
     if (_filter.folderId != null) {
       _filter = const NoteFilter(NoteCollection.xiaomi);
@@ -718,6 +869,8 @@ class _WorkspaceState extends State<Workspace> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.preferences.autoSync != widget.preferences.autoSync ||
         oldWidget.preferences.syncMinutes != widget.preferences.syncMinutes) {
+      _autoSyncTimer?.cancel();
+      _scheduledSync = null;
       _scheduleSync();
     }
   }
@@ -741,8 +894,10 @@ class _WorkspaceState extends State<Workspace> {
 
   @override
   void dispose() {
+    if (widget.customTitleBar) windowManager.removeListener(this);
     _lifecycle.dispose();
     _editDelay?.cancel();
+    _blurSaveDelay?.cancel();
     _searchDelay?.cancel();
     _autoSyncTimer?.cancel();
     unawaited(_backgroundSession?.close());
@@ -751,6 +906,7 @@ class _WorkspaceState extends State<Workspace> {
     _title.dispose();
     _body.dispose();
     _searchFocus.dispose();
+    _titleFocus.dispose();
     _bodyFocus.dispose();
     _bodyScroll.dispose();
     _listScroll.dispose();
@@ -764,7 +920,7 @@ class _WorkspaceState extends State<Workspace> {
         SingleActivator(key, control: !isMac, meta: isMac);
     return CallbackShortcuts(
       bindings: {
-        shortcut(LogicalKeyboardKey.keyN): () => unawaited(_newNote()),
+        shortcut(LogicalKeyboardKey.keyN): _newItem,
         shortcut(LogicalKeyboardKey.keyK): _focusSearch,
         shortcut(LogicalKeyboardKey.keyF): _focusSearch,
         shortcut(LogicalKeyboardKey.keyS): () => unawaited(_flush()),
@@ -796,11 +952,13 @@ class _WorkspaceState extends State<Workspace> {
                 note: _active,
                 folders: _cloud.folders,
                 title: _title,
+                titleFocus: _titleFocus,
                 body: _body,
                 bodyFocus: _bodyFocus,
                 bodyScroll: _bodyScroll,
                 changing: _changing,
                 dirty: _draft != null,
+                newDraft: _newDraftId != null,
                 saveError: _saveError,
                 onPin: _pin,
                 onTrash: _trash,
@@ -811,6 +969,7 @@ class _WorkspaceState extends State<Workspace> {
                 onPublish:
                     _connected &&
                         (_active?.summary.isLocal ?? false) &&
+                        _newDraftId == null &&
                         !(_active?.summary.isDeleted ?? true)
                     ? _publishNote
                     : null,
@@ -830,7 +989,23 @@ class _WorkspaceState extends State<Workspace> {
                   padding: const EdgeInsets.all(1),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(13),
-                    child: narrow
+                    child: _todoCompleted != null
+                        ? TodoPane(
+                            key: _todoPane,
+                            store: _store,
+                            completed: _todoCompleted!,
+                            connected: _connected,
+                            search: _search.text,
+                            revision: _todoRevision,
+                            syncError: _todoSyncError,
+                            onSection: _selectTodo,
+                            onSync: _importCloud,
+                            onChanged: () => _scheduleSync(Duration.zero),
+                            onBack: narrow
+                                ? () => unawaited(_selectFilter(_filter))
+                                : null,
+                          )
+                        : narrow
                         ? (_showEditor ? editor : list)
                         : Row(
                             children: [
@@ -845,18 +1020,25 @@ class _WorkspaceState extends State<Workspace> {
               return Column(
                 children: [
                   NotebookToolbar(
-                    labels: constraints.maxWidth >= 760,
+                    labels:
+                        constraints.maxWidth >=
+                        (widget.customTitleBar ? 855 : 760),
+                    customTitleBar: widget.customTitleBar,
+                    todoMode: _todoCompleted != null,
                     search: _search,
                     searchFocus: _searchFocus,
                     searchShortcut: isMac ? '⌘ K' : 'Ctrl K',
                     changing: _changing,
                     hasCloudCache: _cloud.importedAt != null,
                     onSearch: _changeSearch,
-                    onNew: _newNote,
+                    onNew: _newItem,
                     onCloud: _importCloud,
                     onImportText: _importText,
                     onClearCache: _clearCloud,
                     onSettings: _preferences,
+                    onSwitchSurface: () => _todoCompleted == null
+                        ? unawaited(_selectTodo(false))
+                        : unawaited(_selectFilter(_filter)),
                     syncing: _syncing,
                     connected: _connected,
                   ),
@@ -871,6 +1053,8 @@ class _WorkspaceState extends State<Workspace> {
                               cloud: _cloud,
                               syncStatus: _syncStatus,
                               onSelect: _selectFilter,
+                              todoCompleted: _todoCompleted,
+                              onTodo: _selectTodo,
                             ),
                           ),
                         Expanded(

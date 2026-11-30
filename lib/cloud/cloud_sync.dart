@@ -1,17 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter_quill/flutter_quill.dart';
-import 'package:markdown_quill/markdown_quill.dart';
 
 import '../notes/note.dart';
 import '../notes/note_store.dart';
+import '../notes/note_text.dart';
 import 'xiaomi_notes.dart';
+import 'xiaomi_todos.dart';
 import 'xiaomi_web_session.dart';
-
-typedef XiaomiWrite = Future<String> Function(
-  Uri path,
-  Map<String, String> fields,
-);
 
 class CloudSyncReport {
   const CloudSyncReport({
@@ -22,10 +18,14 @@ class CloudSyncReport {
     required this.pending,
     required this.skipped,
     this.encrypted = false,
+    this.todos,
+    this.todoError,
   });
 
   final int available, downloaded, uploaded, conflicts, pending, skipped;
   final bool encrypted;
+  final TodoSyncReport? todos;
+  final String? todoError;
 }
 
 class CloudSync {
@@ -45,6 +45,7 @@ class CloudSync {
       write: session.write,
       cancelled: () => session.isClosed,
       onProgress: onProgress,
+      syncTodos: true,
     );
   }
 
@@ -54,6 +55,7 @@ class CloudSync {
     required XiaomiWrite write,
     required bool Function() cancelled,
     required void Function(CloudImportProgress) onProgress,
+    bool syncTodos = false,
   }) async {
     final cache = await store.syncCache();
     if (cache.accountKey != null && cache.accountKey != account) {
@@ -70,6 +72,21 @@ class CloudSync {
       changed: snapshot.notes,
       folders: snapshot.folders,
     );
+    TodoSyncReport? todos;
+    String? todoError;
+    if (syncTodos && !cancelled()) {
+      try {
+        todos = await XiaomiTodos(store, read, write).sync(
+          account: account,
+          cancelled: cancelled,
+          allowWrites: !snapshot.encrypted,
+        );
+      } on CloudImportException catch (error) {
+        todoError = error.message;
+      } catch (_) {
+        todoError = '无法更新本机待办。';
+      }
+    }
     var uploaded = 0;
     final pending = await store.pendingCloud();
     if (!snapshot.encrypted) {
@@ -99,6 +116,8 @@ class CloudSync {
       pending: (await store.pendingCloud()).length,
       skipped: snapshot.skipped,
       encrypted: snapshot.encrypted,
+      todos: todos,
+      todoError: todoError,
     );
   }
 
@@ -263,7 +282,7 @@ String _cloudContent(Note note) {
     if (note.cloud?.format == 'note') {
       return _legacyXml(document.toDelta().toJson());
     }
-    return DeltaToMarkdown().convert(document.toDelta());
+    return writeMarkdown(document);
   } finally {
     document.close();
   }

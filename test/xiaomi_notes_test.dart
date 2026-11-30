@@ -1,13 +1,45 @@
 import 'dart:convert';
 import 'dart:isolate';
 
+import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mi_note/cloud/xiaomi_notes.dart';
+import 'package:mi_note/notes/note_text.dart';
 
 String _envelope(Map<String, Object?> data) =>
     jsonEncode({'code': 0, 'data': data});
 
 void main() {
+  test(
+    'Xiaomi Markdown keeps highlights, underlines, tables and checklists',
+    () {
+      const markdown = '''
+## 清单
+
+- [x] <u>已完成</u>
+- [ ] ==稍后==
+
+| 地点 | 时间 |
+| --- | --- |
+| 火车站 | 17:30 |
+''';
+      final parsed = readNoteMarkup(markdown, markdown: true);
+      expect(parsed.hasMedia, isFalse);
+      expect(parsed.richText, contains('"underline":true'));
+      expect(parsed.richText, contains(noteHighlight.value));
+      expect(parsed.richText, contains('x-embed-table'));
+      final document = Document.fromJson(jsonDecode(parsed.richText!) as List);
+      try {
+        final exported = writeMarkdown(document);
+        expect(exported, contains('- [x] <u>已完成</u>'));
+        expect(exported, contains('- [ ] ==稍后=='));
+        expect(noteTable(exported).last, ['火车站', '17:30']);
+      } finally {
+        document.close();
+      }
+    },
+  );
+
   test(
     'conversion isolates receive only response data from the live transport',
     () async {

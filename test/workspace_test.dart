@@ -45,6 +45,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('新建笔记'));
     await tester.pumpAndSettle();
+    expect(store.note, isNull);
 
     final editor = tester.widget<quill.QuillEditor>(
       find.byType(quill.QuillEditor),
@@ -57,7 +58,9 @@ void main() {
     );
     await tester.pump();
     await tester.tap(find.byTooltip('勾选清单'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 2800));
+    expect(store.note, isNull);
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
 
     expect(store.note?.body, '整理笔记');
@@ -138,10 +141,17 @@ class _TestStore extends NoteStore {
 
   @override
   Future<Note> createLocal({
+    String? draftId,
     String title = '',
     String body = '',
     String? richText,
-  }) async => note = Note.local(title: title, body: body, richText: richText);
+    bool sync = false,
+  }) async => note = Note.local(
+    id: draftId,
+    title: title,
+    body: body,
+    richText: richText,
+  );
 
   @override
   Future<Note> saveLocal(

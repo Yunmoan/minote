@@ -29,6 +29,13 @@ class XiaomiWebSession {
   static final _writePath = RegExp(
     r'^/note/v2/(?:note(?:/[a-zA-Z0-9_-]{1,160})?|full/[a-zA-Z0-9_-]{1,160}/delete)$',
   );
+  static const _todoListPath = '/todo/v1/user/records';
+  static final _todoReadPath = RegExp(
+    r'^/todo/v1/user/records/[a-zA-Z0-9_-]{1,160}$',
+  );
+  static final _todoWritePath = RegExp(
+    r'^/todo/v1/user/records/[1-9][0-9]{0,19}/(?:update|delete)$',
+  );
   static const _localCookieJs = '''
     const cookie = (name) => {
       const prefix = name + '=';
@@ -146,14 +153,20 @@ class XiaomiWebSession {
   Future<String> _request(Uri path, {Map<String, String>? fields}) async {
     if (_closed) throw _closedError;
     final token = _documentToken;
+    final accountUserId = _accountUserId;
+    if (accountUserId == null) throw const XiaomiSignInRequired();
     if (token == null ||
         path.hasAuthority ||
         path.hasScheme ||
         path.hasFragment ||
         (fields == null
             ? path.path != '/note/v2/full/page' &&
-                  !_detailPath.hasMatch(path.path)
-            : !_writePath.hasMatch(path.path))) {
+                  path.path != _todoListPath &&
+                  !_detailPath.hasMatch(path.path) &&
+                  !_todoReadPath.hasMatch(path.path)
+            : path.path != _todoListPath &&
+                  !_writePath.hasMatch(path.path) &&
+                  !_todoWritePath.hasMatch(path.path))) {
       throw const CloudImportException('小米云请求不属于当前导入会话。');
     }
     final request = path.replace(
@@ -178,13 +191,16 @@ class XiaomiWebSession {
         if (!($_notesPageJs) || window[${jsonEncode(token)}] !== true) return false;
         const id = ${jsonEncode(id)};
         const send = (data) => window.desktopWebview.postMessage('$_messageName', { id, ...data });
+        $_localCookieJs
+        if (account() !== ${jsonEncode(accountUserId)}) {
+          send({ status: 401 }); return true;
+        }
         const form = ${jsonEncode(fields)};
         const headers = { Accept: 'application/json' };
         let requestBody;
         if (form !== null) {
-          $_localCookieJs
           const token = cookie('serviceToken');
-          if (!token || account() !== ${jsonEncode(_accountUserId)}) {
+          if (!token) {
             send({ status: 401 }); return true;
           }
           requestBody = new URLSearchParams({ ...form, serviceToken: token });
@@ -194,9 +210,10 @@ class XiaomiWebSession {
         const timeout = setTimeout(() => controller.abort(), 20000);
         fetch(${jsonEncode(request.toString())}, {
           method: form === null ? 'GET' : 'POST',
-          credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          credentials: 'same-origin', cache: 'no-store', redirect: 'manual',
           signal: controller.signal, headers, body: requestBody
         }).then(async (response) => {
+          if (response.type === 'opaqueredirect') { send({ status: 401 }); return; }
           if (!response.ok) { send({ status: response.status }); return; }
           const content = await response.text();
           if (content.length > 8 * 1024 * 1024) {

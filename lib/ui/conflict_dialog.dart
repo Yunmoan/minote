@@ -5,10 +5,10 @@ import 'package:diff_match_patch/diff_match_patch.dart' as dmp;
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:forui/forui.dart';
-import 'package:markdown_quill/markdown_quill.dart';
 
 import '../notes/note.dart';
 import '../notes/note_store.dart';
+import '../notes/note_text.dart';
 
 class ConflictDialog extends StatelessWidget {
   const ConflictDialog({
@@ -248,7 +248,7 @@ String _diffText(String body, String? richText) {
   try {
     final document = Document.fromJson(jsonDecode(richText) as List<dynamic>);
     try {
-      return DeltaToMarkdown().convert(document.toDelta()).trimRight();
+      return writeMarkdown(document).trimRight();
     } finally {
       document.close();
     }

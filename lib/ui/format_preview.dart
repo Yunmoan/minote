@@ -13,11 +13,13 @@ class FormatPreview extends StatefulWidget {
     required this.title,
     required this.original,
     required this.parsed,
+    this.modifiedAt,
     this.importing = false,
   });
 
   final String title, original;
   final NoteText parsed;
+  final DateTime? modifiedAt;
   final bool importing;
 
   @override
@@ -54,7 +56,7 @@ class _FormatPreviewState extends State<FormatPreview> {
     final colors = theme.colorScheme;
     return FDialog(
       semanticsLabel: '格式预览',
-      constraints: const BoxConstraints(maxWidth: 720),
+      constraints: const BoxConstraints(maxWidth: 800),
       builder: (context, _) => Padding(
         padding: const EdgeInsets.all(22),
         child: Column(
@@ -62,10 +64,8 @@ class _FormatPreviewState extends State<FormatPreview> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.headlineSmall,
+              widget.importing ? '导入预览' : '格式预览',
+              style: theme.textTheme.titleLarge,
             ),
             const SizedBox(height: 12),
             Row(
@@ -94,11 +94,14 @@ class _FormatPreviewState extends State<FormatPreview> {
             const SizedBox(height: 12),
             Flexible(
               child: Container(
-                height: 360,
+                height: 454,
                 width: double.infinity,
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.symmetric(
+                  horizontal: MediaQuery.sizeOf(context).width < 700 ? 20 : 34,
+                  vertical: 20,
+                ),
                 decoration: BoxDecoration(
-                  color: colors.surfaceContainerLow,
+                  color: _source ? colors.surfaceContainerLow : colors.surface,
                   border: Border.all(color: colors.outlineVariant),
                   borderRadius: BorderRadius.circular(8),
                 ),
@@ -112,11 +115,34 @@ class _FormatPreviewState extends State<FormatPreview> {
                           ),
                         ),
                       )
-                    : RichNoteEditor(
-                        controller: _editor,
-                        focusNode: _focus,
-                        scrollController: _scroll,
-                        editable: false,
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: noteTitleStyle(context),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            [
+                              if (widget.modifiedAt case final date?)
+                                date.toLocal().toString().split('.').first,
+                              '${widget.parsed.text.runes.where((rune) => rune > 32).length} 字',
+                            ].join('  ·  '),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 14),
+                          Expanded(
+                            child: RichNoteEditor(
+                              controller: _editor,
+                              focusNode: _focus,
+                              scrollController: _scroll,
+                              editable: false,
+                            ),
+                          ),
+                        ],
                       ),
               ),
             ),

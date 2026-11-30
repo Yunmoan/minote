@@ -43,7 +43,7 @@ void main() {
           ALTER TABLE notes DROP COLUMN cloud_pending; ALTER TABLE notes DROP COLUMN cloud_revision;
           ALTER TABLE notes DROP COLUMN upload_key; ALTER TABLE notes DROP COLUMN upload_revision;
           ALTER TABLE cloud_state DROP COLUMN account_key;
-          DROP TABLE preferences; DROP TABLE note_conflicts;
+          DROP TABLE preferences; DROP TABLE note_conflicts; DROP TABLE todos;
           ALTER TABLE notes DROP COLUMN rich_text; PRAGMA user_version = 1;''');
       } finally {
         database.close();

@@ -84,16 +84,16 @@ class Note {
     this.hasOmittedContent = false,
   });
 
-  factory Note.local({String title = '', String body = '', String? richText}) {
+  factory Note.local({
+    String? id,
+    String title = '',
+    String body = '',
+    String? richText,
+  }) {
     final now = DateTime.now().millisecondsSinceEpoch;
-    final random = Random.secure();
-    final suffix = List.generate(
-      16,
-      (_) => random.nextInt(256),
-    ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
     return Note(
       summary: NoteSummary(
-        id: 'local:$suffix',
+        id: id ?? newLocalId(),
         source: NoteSource.local,
         title: title,
         preview: notePreview(body),
@@ -114,6 +114,15 @@ class Note {
   bool get editable =>
       !summary.isDeleted &&
       (summary.isLocal || (cloud?.writable == true && !hasOmittedContent));
+}
+
+String newLocalId() {
+  final random = Random.secure();
+  final suffix = List.generate(
+    16,
+    (_) => random.nextInt(256),
+  ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  return 'local:$suffix';
 }
 
 class NotesPage {

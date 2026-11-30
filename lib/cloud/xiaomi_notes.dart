@@ -8,6 +8,10 @@ import '../notes/note.dart';
 import '../notes/note_text.dart';
 
 typedef XiaomiRead = Future<String> Function(Uri path);
+typedef XiaomiWrite = Future<String> Function(
+  Uri path,
+  Map<String, String> fields,
+);
 
 class CloudImportException implements Exception {
   const CloudImportException(this.message);
@@ -307,7 +311,10 @@ bool _simpleLegacy(String source) =>
 
 NoteText readNoteMarkup(String input, {bool markdown = false}) {
   final normalized = input.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-  if (!_markup.hasMatch(normalized)) {
+  final withoutUnderline = markdown
+      ? normalized.replaceAll(RegExp(r'</?u>'), '')
+      : normalized;
+  if (!_markup.hasMatch(withoutUnderline)) {
     if (markdown || hasMarkdownTasks(normalized)) {
       return readMarkdown(normalized);
     }

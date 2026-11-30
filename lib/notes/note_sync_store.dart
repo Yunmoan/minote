@@ -93,15 +93,7 @@ extension NoteCloudSyncStore on NoteStore {
         });
         return resolved;
       });
-  Future<Note> queueUpload(String id) => _run((db) {
-    final rows = db.select(
-      '''UPDATE notes SET source = 1, cloud_format = 'mdNote', cloud_pending = 2, upload_key = id
-      WHERE id = ? AND source = 0 AND deleted_at = 0 RETURNING *''',
-      [id],
-    );
-    if (rows.isEmpty) throw StateError('The note is not available to publish');
-    return _note(rows.first);
-  });
+  Future<Note> queueUpload(String id) => _run((db) => _queueUpload(db, id));
 
   Future<void> queueCloudTrash(String id) => _run((db) {
     db.execute(
@@ -227,6 +219,16 @@ extension NoteCloudSyncStore on NoteStore {
       _run((db) => _acknowledgeNote(db, id, link, revision));
 
   Future<void> confirmTrash(String id) => _run((db) => _finishTrash(db, id));
+}
+
+Note _queueUpload(Database db, String id) {
+  final rows = db.select(
+    '''UPDATE notes SET source = 1, cloud_format = 'mdNote', cloud_pending = 2, upload_key = id
+    WHERE id = ? AND source = 0 AND deleted_at = 0 RETURNING *''',
+    [id],
+  );
+  if (rows.isEmpty) throw StateError('The note is not available to publish');
+  return _note(rows.first);
 }
 
 void _conflictCopy(Database db, Row row, {Note? remote}) {

@@ -1,25 +1,48 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/flutter_quill.dart'
     show FlutterQuillLocalizations;
 import 'package:forui/forui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'notes/note_store.dart';
 import 'ui/notebook_theme.dart';
 import 'ui/notebook_preferences.dart';
 import 'ui/workspace.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MiNoteApp());
+  var customTitleBar = false;
+  if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+    try {
+      await windowManager.ensureInitialized();
+      await windowManager.waitUntilReadyToShow(
+        WindowOptions(
+          minimumSize: const Size(540, 440),
+          titleBarStyle: TitleBarStyle.hidden,
+          windowButtonVisibility: Platform.isMacOS,
+          title: 'MiNote',
+        ),
+      );
+      customTitleBar = true;
+    } on PlatformException catch (error) {
+      debugPrint('MiNote window: ${error.code}');
+    } on MissingPluginException {
+      // The platform runner still has its standard window decorations.
+    }
+  }
+  runApp(MiNoteApp(customTitleBar: customTitleBar));
 }
 
 class MiNoteApp extends StatefulWidget {
-  const MiNoteApp({super.key});
+  const MiNoteApp({super.key, this.customTitleBar = false});
+
+  final bool customTitleBar;
 
   @override
   State<MiNoteApp> createState() => _MiNoteAppState();
@@ -72,6 +95,7 @@ class _MiNoteAppState extends State<MiNoteApp> {
           return Workspace(
             store: setup.store,
             profileDirectory: setup.profile,
+            customTitleBar: widget.customTitleBar,
             preferences: _preferences,
             onPreferencesChanged: (preferences) async {
               await setup.store.savePreference(

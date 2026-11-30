@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:sqlite3/sqlite3.dart';
 
 import 'note.dart';
+import 'todo.dart';
 
 part 'note_sync_store.dart';
+part 'todo_store.dart';
 
 class NoteStore {
   NoteStore(this.path);
@@ -21,7 +24,9 @@ class NoteStore {
     db.execute('PRAGMA journal_mode = WAL');
     _transaction(db, () {
       final version = db.select('PRAGMA user_version').first.values.first;
-      if (version == 3) return;
+      if (version is! int || version < 0 || version > 4) {
+        throw StateError('Unsupported notebook schema');
+      }
       if (version == 1) {
         db.execute('ALTER TABLE notes ADD COLUMN rich_text TEXT;');
       }
@@ -71,10 +76,8 @@ class NoteStore {
         END;
       ''');
       }
-      if (version != 0 && version != 1 && version != 2) {
-        throw StateError('Unsupported notebook schema');
-      }
-      db.execute('''
+      if (version < 3) {
+        db.execute('''
         ALTER TABLE notes ADD COLUMN cloud_id TEXT;
         ALTER TABLE notes ADD COLUMN cloud_tag TEXT;
         ALTER TABLE notes ADD COLUMN cloud_format TEXT;
@@ -91,8 +94,29 @@ class NoteStore {
           account_key TEXT, cloud_title TEXT, cloud_body TEXT, cloud_rich TEXT
         );
         UPDATE notes SET cloud_id = substr(id, 8) WHERE source = 1 AND id LIKE 'xiaomi:%';
-        PRAGMA user_version = 3;
       ''');
+      }
+      if (version < 4) {
+        db.execute('''
+          CREATE TABLE todos (
+            id TEXT NOT NULL PRIMARY KEY,
+            remote_id TEXT UNIQUE,
+            etag TEXT,
+            content TEXT NOT NULL,
+            modified_at INTEGER NOT NULL,
+            reminder_at INTEGER NOT NULL DEFAULT 0,
+            read_only INTEGER NOT NULL DEFAULT 0,
+            pending INTEGER NOT NULL DEFAULT 0,
+            revision INTEGER NOT NULL DEFAULT 0,
+            sent_revision INTEGER,
+            sent_content TEXT,
+            client_id INTEGER,
+            conflict_content TEXT,
+            conflict_etag TEXT
+          );
+          PRAGMA user_version = 4;
+        ''');
+      }
     });
   });
 
@@ -161,13 +185,24 @@ class NoteStore {
   });
 
   Future<Note> createLocal({
+    String? draftId,
     String title = '',
     String body = '',
     String? richText,
+    bool sync = false,
   }) => _run((db) {
-    final note = Note.local(title: title, body: body, richText: richText);
-    _insert(db, [note]);
-    return note;
+    final note = Note.local(
+      id: draftId,
+      title: title,
+      body: body,
+      richText: richText,
+    );
+    var saved = note;
+    _transaction(db, () {
+      _insert(db, [note]);
+      if (sync) saved = _queueUpload(db, note.summary.id);
+    });
+    return saved;
   });
 
   Future<Note> saveLocal(
@@ -295,6 +330,7 @@ class NoteStore {
           WHERE source = 1 AND cloud_pending != 0''',
       );
       db.execute('DELETE FROM note_conflicts');
+      _detachTodos(db);
       _deleteCloud(db);
     }),
   );
