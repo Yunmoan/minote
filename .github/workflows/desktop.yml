@@ -45,7 +45,12 @@ jobs:
         shell: bash
         run: |
           mkdir -p build/packages
-          tar -czf build/packages/MiNote-${{ matrix.target }}-${{ runner.arch }}.tar.gz -C "${{ matrix.bundle }}" .
+          archive=build/packages/MiNote-${{ matrix.target }}-${{ runner.arch }}.tar.gz
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            tar -czf "$archive" -C "${{ matrix.bundle }}" MiNote.app
+          else
+            tar -czf "$archive" -C "${{ matrix.bundle }}" .
+          fi
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: MiNote-${{ matrix.target }}-${{ runner.arch }}
